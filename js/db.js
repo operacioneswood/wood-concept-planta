@@ -291,6 +291,21 @@ const DB = {
   },
 
   // ════════════════════════════════════════════════════════
+  // PROYECTOS_UNION  (uniones hechas a mano en el Tablero)
+  //   tipo 'grupo'      → origen = nombre base del proyecto, destino = proyecto al que se une
+  //   tipo 'cotizacion' → origen = id de la tarea raíz (cotización), destino = proyecto al que va
+  //                       ('sep:<id>' = separada, queda como proyecto propio)
+  // ════════════════════════════════════════════════════════
+  async getUniones() {
+    return this._q(sb => sb.from('proyectos_union').select('tipo,origen,destino'));
+  },
+
+  async setUniones(rows) {
+    if (!rows.length) return;
+    return this._q(sb => sb.from('proyectos_union').upsert(rows, { onConflict: 'tipo,origen' }));
+  },
+
+  // ════════════════════════════════════════════════════════
   // SETUP — create tables if they don't exist (run once)
   // ════════════════════════════════════════════════════════
   async setupTables() {
@@ -366,6 +381,15 @@ const DB = {
         op_id_2          text not null,
         created_at       timestamptz default now(),
         unique(op_id_1, op_id_2)
+      );
+
+      create table if not exists proyectos_union (
+        id               uuid primary key default gen_random_uuid(),
+        tipo             text not null check (tipo in ('grupo','cotizacion')),
+        origen           text not null,
+        destino          text not null,
+        created_at       timestamptz default now(),
+        unique(tipo, origen)
       );
     `;
     const { error } = await this._sb.rpc('exec_sql', { sql }).single().catch(() => ({ error: null }));
