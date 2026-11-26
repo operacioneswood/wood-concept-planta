@@ -74,11 +74,15 @@ const Tablero = {
     this._ensureDragCss();
     const hdr = document.querySelector('#tablero-left .tablero-col-hdr');
     if (hdr && !el('tablero-print-btn')) {
-      const b = document.createElement('button');
-      b.id = 'tablero-print-btn'; b.type = 'button'; b.className = 'tablero-print-btn';
-      b.textContent = '🖨 Imprimir';
-      b.addEventListener('click', () => this._imprimir());
-      hdr.insertBefore(b, el('tablero-prio-count'));
+      const mk = (id, txt, fn, cls) => {
+        const b = document.createElement('button');
+        b.id = id; b.type = 'button'; b.className = 'tablero-print-btn' + (cls || '');
+        b.textContent = txt;
+        b.addEventListener('click', fn);
+        hdr.insertBefore(b, el('tablero-prio-count'));
+      };
+      mk('tablero-sort-btn', '📅 Ordenar por llegada', () => this._ordenarPorLlegada(), ' tablero-btn-first');
+      mk('tablero-print-btn', '🖨 Imprimir', () => this._imprimir());
     }
     const hint = document.querySelector('#tablero-left .tablero-hint');
     if (hint) hint.textContent = 'Arrastra para reordenar dentro de cada grupo · Se guarda automáticamente';
@@ -200,11 +204,31 @@ const Tablero = {
     const miembros = new Set(this._sec[list.dataset.sec] || []);
     if (nuevo.length !== miembros.size) { this._renderPriority(App._data?.ops || [], App._dbData); return; }
     let k = 0;
-    const orden = this._orden.map(n => miembros.has(n) ? nuevo[k++] : n);
+    this._persistir(this._orden.map(n => miembros.has(n) ? nuevo[k++] : n));
+  },
+
+  // Guarda el orden general (lista de nombres) y vuelve a dibujar.
+  _persistir(orden) {
     const rows = orden.map(n => ({ proyecto_id: n, proyecto_nombre: n }));
     App._dbData.prioridades = rows.map((r, i) => ({ ...r, orden: i }));
     DB.setPrioridades(rows).catch(e => console.error('[Tablero] priority save failed:', e.message));
     Tablero._renderPriority(App._data?.ops || [], App._dbData);
+  },
+
+  // Ordena grandes y chicos por orden de llegada: el primer plano más antiguo arriba
+  // (los que no tienen fecha quedan al final de su grupo, sin moverse entre sí).
+  _ordenarPorLlegada() {
+    const m = this._m;
+    if (!m || !m.orden.length) return;
+    if (!confirm('¿Ordenar los proyectos por orden de llegada (el primer plano más antiguo arriba)?\n\nSe reemplaza el orden actual dentro de "grandes" y de "chicos".')) return;
+    const ordenar = arr => arr
+      .map((n, i) => ({ n, i, t: m.info.get(n).primerEnvio || Infinity }))
+      .sort((a, b) => (a.t - b.t) || (a.i - b.i))
+      .map(x => x.n);
+    const nuevo = { g: ordenar(m.grandes), c: ordenar(m.chicos) };
+    const k = { g: 0, c: 0 };
+    const grandes = new Set(m.grandes);
+    this._persistir(this._orden.map(n => { const s = grandes.has(n) ? 'g' : 'c'; return nuevo[s][k[s]++]; }));
   },
 
   _bindMoveButtons(list) {
@@ -318,15 +342,11 @@ const Tablero = {
     const tabla = (titulo, sub, nombres) => `
       <h2>${titulo} <span>${sub} · ${nombres.length}</span></h2>
       ${nombres.length ? `<table>
-        <thead><tr><th class="c">#</th><th>Proyecto</th><th class="c">OPs</th><th class="c">1er plano a fábrica</th><th>Estatus</th></tr></thead>
+        <thead><tr><th class="c">#</th><th>Proyecto</th><th class="c">1er plano a fábrica</th></tr></thead>
         <tbody>${nombres.map((p, i) => {
           const inf = m.info.get(p);
-          const n = inf.ops.length;
-          const conteo = inf.total > n ? `${n} de ${inf.total}` : String(n);
-          const estados = [...new Set(inf.ops.map(op => (STATUS_DISPLAY[op.status] || { label: op.status || '—' }).label))];
-          if (inf.ops.some(op => !!op.inicioReproceso && !op.finReproceso)) estados.unshift('Reproceso');
           const cotiz = inf.g && inf.g.roots.length > 1 ? `<div class="s">${inf.g.roots.length} cotizaciones juntas</div>` : '';
-          return `<tr><td class="c b">${i + 1}</td><td><b>${esc(p)}</b>${cotiz}</td><td class="c">${conteo}</td><td class="c">${inf.primerEnvio ? this._fmtLlegada(inf.primerEnvio) : '—'}</td><td>${esc(estados.join(' · '))}</td></tr>`;
+          return `<tr><td class="c b">${i + 1}</td><td><b>${esc(p)}</b>${cotiz}</td><td class="c">${inf.primerEnvio ? this._fmtLlegada(inf.primerEnvio) : '—'}</td></tr>`;
         }).join('')}</tbody></table>` : '<p class="v">Ningún proyecto</p>'}`;
 
     const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Orden de prioridad — Planta</title>
@@ -382,7 +402,9 @@ ${tabla('Proyectos chicos', `1 a ${min - 1} OPs`, m.chicos)}
 .tablero-item.tablero-dragging{opacity:.28;outline:2px dashed #b5aca0;outline-offset:-2px}
 .tablero-ghost{position:fixed;z-index:9999;pointer-events:none;margin:0;box-shadow:0 10px 28px rgba(0,0,0,.3);opacity:.96;transition:none}
 body.tablero-drag-on,body.tablero-drag-on *{cursor:grabbing!important;user-select:none!important;-webkit-user-select:none!important}
-.tablero-print-btn{margin-left:auto;margin-right:10px;background:#fff;border:1px solid var(--border,#ddd);border-radius:6px;padding:3px 10px;font-size:12px;font-weight:600;cursor:pointer;color:var(--text,#222)}
+.tablero-btn-first{margin-left:auto!important}
+.tablero-print-btn:not(.tablero-btn-first){margin-left:0!important}
+.tablero-print-btn{margin-left:auto;margin-right:8px;white-space:nowrap;background:#fff;border:1px solid var(--border,#ddd);border-radius:6px;padding:3px 10px;font-size:12px;font-weight:600;cursor:pointer;color:var(--text,#222)}
 .tablero-print-btn:hover{background:var(--divider,#eee)}
 .tablero-item-name{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.25}
 .tablero-item-meta{flex-wrap:wrap;gap:4px 6px}
