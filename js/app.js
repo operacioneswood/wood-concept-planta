@@ -22,11 +22,35 @@ const App = {
     return map;
   },
 
+  // Orden de prioridad por nombre de proyecto. Los nombres guardados de cotizaciones que ahora
+  // están unidas a un proyecto se traducen al nombre del proyecto (la primera posición manda).
   buildPriorities(dbData) {
-    return (dbData?.prioridades || [])
-      .slice()
-      .sort((a, b) => a.orden - b.orden)
-      .map(r => r.proyecto_id);
+    const alias = this._grupos?.alias;
+    const out = [], visto = new Set();
+    for (const r of (dbData?.prioridades || []).slice().sort((a, b) => a.orden - b.orden)) {
+      const n = (alias && alias.get(r.proyecto_id)) || r.proyecto_id;
+      if (visto.has(n)) continue;
+      visto.add(n);
+      out.push(n);
+    }
+    return out;
+  },
+
+  // Junta las cotizaciones de un mismo proyecto (mismo nombre antes de la primera "/", o unidas a mano)
+  // y deja en cada OP el nombre del proyecto unido: así todo el sistema las ve como un solo proyecto.
+  applyProjectGroups() {
+    const d = this._data;
+    if (!d) return;
+    const ops = [...(d.ops || []), ...(d.opsEmpaque || [])];
+    const rootIds = new Set(ops.map(o => o.rootId).filter(Boolean));
+    const info = Grupos.build(d.proyectos || [], rootIds, this._dbData?.uniones || []);
+    this._grupos = info;
+    for (const op of ops) {
+      if (!op.projectRoot) op.projectRoot = op.project;
+      const g = op.rootId && info.porRaiz.get(op.rootId);
+      op.project    = g ? g.nombre : op.projectRoot;
+      op.projectKey = g ? g.key : null;
+    }
   },
 
   buildPlanosMap(dbData) {
@@ -152,6 +176,8 @@ const App = {
       };
       // Comentarios compartidos del Cronograma (null = la tabla no responde; se usa localStorage).
       this._dbData.cronComentarios = await DB.getCronComentarios().catch(e => { console.warn('[App] cron_comentarios table missing?', e.message); return null; });
+      // Uniones de proyectos hechas a mano (null = la tabla proyectos_union no existe todavía).
+      this._dbData.uniones = await DB.getUniones().catch(e => { console.warn('[App] proyectos_union table missing?', e.message); return null; });
     } catch (e) {
       console.error('[App] DB load failed:', e.message);
     }
@@ -177,6 +203,7 @@ const App = {
       });
       // Refresh DB data on each sync
       await this._loadDbData();
+      this.applyProjectGroups();
       // Seed personas from ClickUp ebanistas + pintores dropdowns
       await this._seedPersonas(this._data.ebanistas || [], this._data.pintores || []);
       // Hide people removed from ClickUp's dropdown (manually-added people are exempt)
@@ -390,6 +417,7 @@ this._pendingShifts = pending;
   // ── Render all tabs ───────────────────────────────────────
   _renderAll() {
     if (!this._data) return;
+    this.applyProjectGroups();
     // Combine ClickUp people + anyone already in Supabase personas, minus deleted names
     const supabasePeople = (this._dbData.personas || []).filter(p => p.activo).map(p => p.nombre);
     const deactivated = this.buildDeactivatedSet(this._dbData);
