@@ -8,6 +8,13 @@
 const Grupos = {
   GRANDE_MIN: 10,                                          // 10 o más OPs = proyecto grande
   CERRADOS: new Set(['proyecto terminado', 'cancelado']),  // cotizaciones viejas: no cuentan para el proyecto
+  // Estados de ClickUp de una OP que todavía falta por asignar en planta: en diseño o esperando
+  // entrar a producción. Un proyecto sin ninguna OP así ya está todo asignado y sale de la lista.
+  POR_ASIGNAR: new Set([
+    'sin asignar', 'asignado', 'proximos a entrar', 'en dibujo', 'enviado a aprobacion',
+    'revision de constructivo', 'correccion cotizacion',
+    'enviado a fabrica', 'fabrica', 'pendiente por obra', 'pendiente chapilla', 'pendiente de revision',
+  ]),
 
   base(name) {
     return normStr(String(name || '').split('/')[0]).replace(/\s+/g, ' ').trim();
@@ -26,9 +33,10 @@ const Grupos = {
       if (this.CERRADOS.has(p.status) && !rootIdsActivos.has(p.id)) continue;
       const key = seguir(cot.has(p.id) ? cot.get(p.id) : (this.base(p.name) || ('sep:' + p.id)));
       let g = grupos.get(key);
-      if (!g) { g = { key, roots: [], total: 0, primerEnvio: null, nombre: '' }; grupos.set(key, g); }
+      if (!g) { g = { key, roots: [], total: 0, pendientes: 0, primerEnvio: null, nombre: '' }; grupos.set(key, g); }
       g.roots.push(p);
       g.total += p.total || 0;
+      g.pendientes += p.pendientes || 0;
       if (p.primerEnvio && (g.primerEnvio === null || p.primerEnvio < g.primerEnvio)) g.primerEnvio = p.primerEnvio;
     }
 
@@ -50,6 +58,13 @@ const Grupos = {
       }
     }
     ambiguos.forEach(n => alias.delete(n));
+    // Cotizaciones ya cerradas (proyecto terminado): si llega una nueva con el mismo nombre de proyecto,
+    // el lugar que el proyecto tenía en la prioridad se le devuelve a la cotización nueva.
+    for (const p of proyectos || []) {
+      if (porRaiz.has(p.id) || alias.has(p.name)) continue;
+      const g = grupos.get(seguir(cot.has(p.id) ? cot.get(p.id) : (this.base(p.name) || ('sep:' + p.id))));
+      if (g) alias.set(p.name, g.nombre);
+    }
     return { grupos, porRaiz, alias };
   },
 };
@@ -104,19 +119,25 @@ const Tablero = {
       projectMap.get(proj).push(op);
     }
     const todos = [...projectMap.keys()];
-    const orden = [
+    const completo = [
       ...priority.filter(name => projectMap.has(name)),
       ...todos.filter(name => !priority.includes(name)),
     ];
     const info = new Map();
-    for (const proj of orden) {
+    for (const proj of completo) {
       const pops = projectMap.get(proj);
       const g = pops[0].projectKey && App._grupos ? App._grupos.grupos.get(pops[0].projectKey) : null;
       const total = Math.max(g ? g.total : 0, pops.length);
-      info.set(proj, { ops: pops, g, total, grande: total >= Grupos.GRANDE_MIN, primerEnvio: g ? g.primerEnvio : null });
+      // Pendiente = todavía tiene OPs en diseño o esperando entrar a producción. Si no, ya está todo asignado.
+      const pendiente = (g ? g.pendientes > 0 : false) || pops.some(op => Grupos.POR_ASIGNAR.has(op.status));
+      info.set(proj, { ops: pops, g, total, pendiente, grande: total >= Grupos.GRANDE_MIN, primerEnvio: g ? g.primerEnvio : null });
     }
+    // La lista solo muestra los proyectos con algo por asignar; los demás quedan guardados (con su lugar
+    // en la prioridad) y vuelven solos si llega una cotización nueva con el mismo nombre.
+    const orden = completo.filter(n => info.get(n).pendiente);
     return {
       orden, info,
+      ocultos: completo.filter(n => !info.get(n).pendiente),
       grandes: orden.filter(n => info.get(n).grande),
       chicos:  orden.filter(n => !info.get(n).grande),
     };
@@ -133,7 +154,7 @@ const Tablero = {
 
     const list = el('tablero-prio-list');
     if (!m.orden.length) {
-      list.innerHTML = '<div class="empty-state-sm">Sin OPs activos</div>';
+      list.innerHTML = '<div class="empty-state-sm">No hay proyectos con OPs por asignar</div>' + this._ocultosHtml(m);
       return;
     }
 
@@ -154,11 +175,26 @@ const Tablero = {
 
     list.innerHTML =
       seccion('g', 'Proyectos grandes', `${min} o más OPs`, m.grandes) +
-      seccion('c', 'Proyectos chicos', `1 a ${min - 1} OPs`, m.chicos);
+      seccion('c', 'Proyectos chicos', `1 a ${min - 1} OPs`, m.chicos) +
+      this._ocultosHtml(m);
 
     list.querySelectorAll('.tablero-sec-list').forEach(l => { this._bindMoveButtons(l); this._bindDrag(l); });
     list.querySelectorAll('.tablero-link-btn').forEach(b =>
       b.addEventListener('click', e => { e.stopPropagation(); this._abrirUnion(b.dataset.id); }));
+  },
+
+  // Proyectos que salieron de la lista porque ya no tienen OPs por asignar (solo informativo).
+  _ocultosHtml(m) {
+    if (!m.ocultos.length) return '';
+    return `
+      <details class="tablero-ocultos">
+        <summary>Ya asignados, sin OPs pendientes (${m.ocultos.length})</summary>
+        <div class="tablero-ocultos-l">${m.ocultos.map(n => {
+          const inf = m.info.get(n);
+          return `<div class="tablero-ocultos-i"><span>${esc(n)}</span><small>${inf.ops.length} en planta</small></div>`;
+        }).join('')}</div>
+        <div class="tablero-ocultos-n">Vuelven solos a la lista, en su mismo lugar de prioridad, cuando tengan una OP nueva por asignar.</div>
+      </details>`;
   },
 
   _itemHtml(proj, idx, cuantos, inf) {
@@ -208,7 +244,14 @@ const Tablero = {
   },
 
   // Guarda el orden general (lista de nombres) y vuelve a dibujar.
-  _persistir(orden) {
+  // Los proyectos ocultos (ya asignados) conservan su lugar en la prioridad guardada.
+  _persistir(visibles) {
+    const antes = new Set(this._orden);                    // lo que se veía antes de reordenar
+    const guardado = App.buildPriorities(App._dbData);     // prioridad completa guardada
+    const orden = [];
+    let k = 0;
+    for (const n of guardado) orden.push(antes.has(n) && k < visibles.length ? visibles[k++] : n);
+    while (k < visibles.length) orden.push(visibles[k++]);
     const rows = orden.map(n => ({ proyecto_id: n, proyecto_nombre: n }));
     App._dbData.prioridades = rows.map((r, i) => ({ ...r, orden: i }));
     DB.setPrioridades(rows).catch(e => console.error('[Tablero] priority save failed:', e.message));
@@ -410,6 +453,12 @@ body.tablero-drag-on,body.tablero-drag-on *{cursor:grabbing!important;user-selec
 .tablero-item-meta{flex-wrap:wrap;gap:4px 6px}
 .tablero-item-meta>span:first-child,.tablero-cotiz,.tablero-item .status-badge-sm,.tablero-item .badge-reproceso-sm{white-space:nowrap}
 .tablero-sec{margin-bottom:14px}
+.tablero-ocultos{margin:4px 2px 10px;border:1px dashed var(--border,#ccc);border-radius:7px;background:rgba(0,0,0,.02)}
+.tablero-ocultos>summary{cursor:pointer;padding:8px 12px;font-size:12px;font-weight:600;color:var(--muted,#777)}
+.tablero-ocultos-l{padding:0 12px 4px}
+.tablero-ocultos-i{display:flex;justify-content:space-between;gap:10px;padding:4px 0;border-top:1px solid var(--divider,#eee);font-size:12px}
+.tablero-ocultos-i small{color:var(--faint,#999);white-space:nowrap}
+.tablero-ocultos-n{padding:4px 12px 10px;font-size:11px;color:var(--faint,#999)}
 .tablero-sec-hdr{display:flex;align-items:baseline;gap:8px;padding:6px 10px;margin:2px 0 8px;background:#1c1b19;color:#fff;border-radius:6px}
 .tablero-sec-c .tablero-sec-hdr{background:#6b645c}
 .tablero-sec-t{font-size:12px;font-weight:700;letter-spacing:.2px}
