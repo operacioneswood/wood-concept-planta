@@ -408,7 +408,8 @@ const PlantaAPI = {
     if (!force) {
       const cached = this._getCache();
       // Un caché guardado antes de existir "proyectos" no sirve: se vuelve a pedir a ClickUp.
-      if (cached && Array.isArray(cached.proyectos) && (Date.now() - cached.timestamp < this._CACHE_TTL)) {
+      const cacheNuevo = cached && Array.isArray(cached.proyectos) && (!cached.proyectos.length || 'pendientes' in cached.proyectos[0]);
+      if (cacheNuevo && (Date.now() - cached.timestamp < this._CACHE_TTL)) {
         prog('⚡ Datos en caché');
         return cached;
       }
@@ -485,7 +486,7 @@ const PlantaAPI = {
     const hijos = {};
     for (const t of rawTasks) if (t.parent) (hijos[t.parent] = hijos[t.parent] || []).push(t);
     const proyectos = rawTasks.filter(t => !t.parent).map(r => {
-      let total = 0, primerEnvio = null;
+      let total = 0, pendientes = 0, primerEnvio = null;
       const vistos = new Set([r.id]);
       const pila = [...(hijos[r.id] || [])];
       while (pila.length) {
@@ -493,15 +494,17 @@ const PlantaAPI = {
         if (vistos.has(d.id)) continue;
         vistos.add(d.id);
         pila.push(...(hijos[d.id] || []));
-        if (normStr(d.status?.status || '') === 'cancelado') continue;
+        const est = normStr(d.status?.status || '');
+        if (est === 'cancelado') continue;
         total++;
+        if (Grupos.POR_ASIGNAR.has(est)) pendientes++;   // en diseño o esperando entrar a producción
         const cf = fieldIds.envioFabrica ? (d.custom_fields || []).find(f => f.id === fieldIds.envioFabrica) : null;
         const ms = cf && cf.value ? Number(cf.value) : 0;
         if (ms && (primerEnvio === null || ms < primerEnvio)) primerEnvio = ms;
       }
       return {
         id: r.id, name: r.name || '', status: normStr(r.status?.status || ''),
-        created: Number(r.date_created) || 0, total, primerEnvio,
+        created: Number(r.date_created) || 0, total, pendientes, primerEnvio,
       };
     });
 
