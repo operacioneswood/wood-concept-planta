@@ -407,7 +407,8 @@ const PlantaAPI = {
     // Cache hit
     if (!force) {
       const cached = this._getCache();
-      if (cached && (Date.now() - cached.timestamp < this._CACHE_TTL)) {
+      // Un caché guardado antes de existir "proyectos" no sirve: se vuelve a pedir a ClickUp.
+      if (cached && Array.isArray(cached.proyectos) && (Date.now() - cached.timestamp < this._CACHE_TTL)) {
         prog('⚡ Datos en caché');
         return cached;
       }
@@ -447,15 +448,17 @@ const PlantaAPI = {
     }
 
     // Walk up the parent chain from a task until we reach a root task (parent === null).
-    // Returns the root task's name, or null if the chain breaks (parent not in nodeMap).
-    const findRootProject = id => {
+    // Returns the root task's id, or null if the chain breaks (parent not in nodeMap).
+    const findRootId = id => {
       const seen = new Set();
-      let cur = nodeMap[id];
+      let curId = id;
+      let cur = nodeMap[curId];
       while (cur) {
-        if (!cur.parent) return cur.name;   // this node is the root
+        if (!cur.parent) return curId;      // this node is the root
         if (seen.has(cur.parent)) return null; // cycle guard
         seen.add(cur.parent);
-        cur = nodeMap[cur.parent];
+        curId = cur.parent;
+        cur = nodeMap[curId];
       }
       return null; // parent not found in fetched tasks
     };
@@ -464,13 +467,43 @@ const PlantaAPI = {
     // Traverse the full chain to find the real root project name.
     // Skip any OP whose root project cannot be identified.
     const toOp = t => {
-      const rootProject = findRootProject(t.id);
+      const rootId = findRootId(t.id);
+      const rootProject = rootId ? nodeMap[rootId].name : '';
       if (!rootProject) return null;        // no identifiable root → discard
       const op = this._parseTask(t, fieldIds);
-      op.project  = rootProject;            // always the root task name
-      op.parentId = t.parent;
+      op.project     = rootProject;         // nombre de la tarea raíz (App lo cambia al del proyecto unido)
+      op.projectRoot = rootProject;
+      op.rootId      = rootId;
+      op.parentId    = t.parent;
       return op;
     };
+
+    // Proyectos (tareas raíz): cuántas OPs tiene cada uno en ClickUp (todas las del árbol,
+    // sin las canceladas) y el día en que salió el primer plano a fábrica
+    // (la fecha "ENVÍO A FÁBRICA" más antigua de sus OPs). Con esto el Tablero separa
+    // proyectos grandes y chicos, y junta las cotizaciones de un mismo proyecto.
+    const hijos = {};
+    for (const t of rawTasks) if (t.parent) (hijos[t.parent] = hijos[t.parent] || []).push(t);
+    const proyectos = rawTasks.filter(t => !t.parent).map(r => {
+      let total = 0, primerEnvio = null;
+      const vistos = new Set([r.id]);
+      const pila = [...(hijos[r.id] || [])];
+      while (pila.length) {
+        const d = pila.pop();
+        if (vistos.has(d.id)) continue;
+        vistos.add(d.id);
+        pila.push(...(hijos[d.id] || []));
+        if (normStr(d.status?.status || '') === 'cancelado') continue;
+        total++;
+        const cf = fieldIds.envioFabrica ? (d.custom_fields || []).find(f => f.id === fieldIds.envioFabrica) : null;
+        const ms = cf && cf.value ? Number(cf.value) : 0;
+        if (ms && (primerEnvio === null || ms < primerEnvio)) primerEnvio = ms;
+      }
+      return {
+        id: r.id, name: r.name || '', status: normStr(r.status?.status || ''),
+        created: Number(r.date_created) || 0, total, primerEnvio,
+      };
+    });
 
     const ops = rawTasks
       .filter(t => t.parent && ACTIVE_STATUSES.has(normStr(t.status?.status || '')))
@@ -488,7 +521,7 @@ const PlantaAPI = {
 
     prog(`${ops.length} OPs activos encontrados.`);
 
-    const result = { ops, opsEmpaque, ebanistas, pintores, fieldIds, lastSync: Date.now() };
+    const result = { ops, opsEmpaque, proyectos, ebanistas, pintores, fieldIds, lastSync: Date.now() };
     this._setCache(result);
     return result;
   },
