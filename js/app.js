@@ -213,13 +213,110 @@ const App = {
       // Detect brand-new OPs in the top-priority project and, if found,
       // create/update a pending shift proposal (no ClickUp write yet —
       // that only happens once someone approves it from the banner)
-      await this._refreshPendingShifts();
+      await this._actualizarFechasCola();
       this._renderAll();
       this._setStatus(this._syncLabel(), 'ok');
     } catch (e) {
       console.error('[App] Sync error:', e);
       this._setStatus('Error: ' + e.message, 'error');
     }
+  },
+
+  // ── Fecha límite de la cola "Enviado a fábrica" ───────────────────────
+  // Reemplaza a la automatización de ClickUp (+85 días) y al viejo flujo de "propuesta + aprobar".
+  // Cuando un ítem ENTRA a "Enviado a fábrica":
+  //   · su fecha límite = hoy + 30 días hábiles + 0.75 por cada ítem que tiene delante en la cola
+  //     (delante = proyectos con igual o mejor prioridad en el Tablero; los ya presentes en el mismo proyecto van primero)
+  //   · los ítems que quedan detrás (proyectos con menor prioridad) se corren 0.75 días hábiles.
+  // Los que salen de la cola no mueven a nadie. Días hábiles = lunes a sábado sin feriados de Panamá.
+  // El 0.75 se acumula en la tabla cola_fechas (base + dias fraccionarios) para no redondear en cada ingreso.
+  // "Visto" se reclama en Supabase, así que cada ingreso se aplica una sola vez aunque haya varias pantallas abiertas.
+  async _actualizarFechasCola() {
+    this._pendingShifts = [];
+    this._lastPriorityShifts = [];
+    const ops = this._data?.ops;
+    if (!ops?.length) return;
+
+    let seenIds;
+    try { seenIds = await DB.getSeenOpIds(); }
+    catch (e) { console.warn('[App] cron_seen_ops no responde; fechas de la cola sin actualizar:', e.message); return; }
+
+    const cola   = ops.filter(op => op.status === 'enviado a fabrica');
+    const nuevos = cola.filter(op => !seenIds.has(op.id));
+    if (!nuevos.length) return;
+
+    // Primera vez que corre: solo se registra la cola actual como punto de partida.
+    if (seenIds.size === 0) {
+      await DB.markOpsSeen(nuevos.map(op => op.id)).catch(e => console.warn('[App] markOpsSeen:', e.message));
+      return;
+    }
+
+    let claimed;
+    try { claimed = await DB.claimOpsSeen(nuevos.map(op => op.id)); }
+    catch (e) { console.warn('[App] no se pudo reclamar los ingresos:', e.message); return; }
+    const mios = nuevos.filter(op => claimed.has(op.id));
+    if (!mios.length) return;
+
+    // Estado fraccionario guardado (si la tabla no existe se sigue con redondeo y se avisa).
+    const estado = new Map();
+    try {
+      (await DB.getColaFechas() || []).forEach(r => estado.set(r.op_id, { base: isoToDate(r.base), dias: Number(r.dias) }));
+      this._colaTablaFalta = false;
+    } catch (e) { this._colaTablaFalta = true; console.warn('[App] tabla cola_fechas no existe:', e.message); }
+
+    const priority = this.buildPriorities(this._dbData);
+    const rango = op => { const i = priority.indexOf(op.project); return i === -1 ? Infinity : i; };
+    const hoy   = new Date(); hoy.setHours(0, 0, 0, 0);
+    const porIngresar = new Set(mios.map(op => op.id));
+    mios.sort((a, b) => (a.envioFabrica || 8.64e15) - (b.envioFabrica || 8.64e15) || String(a.noOp).localeCompare(String(b.noOp)));
+
+    const aviso = { nuevos: [], corridos: [] };
+    const filas = [];
+    const reintentar = [];
+    for (const n of mios) {
+      porIngresar.delete(n.id);
+      const enCola   = cola.filter(o => o.id !== n.id && !porIngresar.has(o.id));
+      const rn       = rango(n);
+      const delante  = enCola.filter(o => rango(o) <= rn).length;
+      const detras   = enCola.filter(o => rango(o) > rn && o.salidaFabrica);
+      const dias     = COLA_DIAS_FABRICACION + COLA_DIAS_POR_ITEM * delante;
+      const fecha    = sumarDiasHabiles(hoy, dias);
+
+      try { await PlantaAPI.setDueDate(n.id, fecha.getTime()); }
+      catch (e) { console.warn('[App] no se pudo poner la fecha de', n.noOp, e.message); reintentar.push(n.id); continue; }
+      const antes = n.salidaFabrica;
+      n.salidaFabrica = fecha;
+      estado.set(n.id, { base: hoy, dias });
+      filas.push({ op_id: n.id, base: diaKey(hoy), dias });
+      aviso.nuevos.push({ op: n, fecha, antes, delante, dias });
+
+      for (const o of detras) {
+        let st = estado.get(o.id);
+        // Si alguien cambió la fecha a mano, el estado guardado ya no vale: se parte de la fecha actual.
+        if (!st || diaKey(sumarDiasHabiles(st.base, st.dias)) !== diaKey(o.salidaFabrica)) st = { base: o.salidaFabrica, dias: 0 };
+        st = { base: st.base, dias: st.dias + COLA_DIAS_POR_ITEM };
+        const nueva = sumarDiasHabiles(st.base, st.dias);
+        try {
+          if (diaKey(nueva) !== diaKey(o.salidaFabrica)) await PlantaAPI.setDueDate(o.id, nueva.getTime());
+        } catch (e) { console.warn('[App] no se pudo correr la fecha de', o.noOp, e.message); continue; }
+        const vieja = o.salidaFabrica;
+        o.salidaFabrica = diaKey(nueva) !== diaKey(vieja) ? nueva : vieja;
+        estado.set(o.id, st);
+        filas.push({ op_id: o.id, base: diaKey(st.base), dias: st.dias });
+        if (diaKey(nueva) !== diaKey(vieja)) {
+          const previo = aviso.corridos.find(c => c.op.id === o.id);
+          if (previo) previo.newDate = nueva; else aviso.corridos.push({ op: o, oldDate: vieja, newDate: nueva });
+        }
+      }
+    }
+
+    if (reintentar.length) await DB.unmarkOpsSeen(reintentar).catch(e => console.warn('[App] unmarkOpsSeen:', e.message));
+    if (filas.length && !this._colaTablaFalta) {
+      // una fila por op (la última gana)
+      const ultimo = new Map(filas.map(f => [f.op_id, f]));
+      await DB.setColaFechas([...ultimo.values()]).catch(e => console.warn('[App] no se guardó cola_fechas:', e.message));
+    }
+    if (aviso.nuevos.length || aviso.corridos.length) { PlantaAPI.clearCache(); this._colaAviso = aviso; }
   },
 
   // Real historical pace: median days a single OP actually spends in
@@ -444,6 +541,12 @@ this._pendingShifts = pending;
     const box  = el('global-shift-banner');
     if (!box) return;
     const list = this._pendingShifts || [];
+    if (!list.length && this._colaTablaFalta) {
+      box.innerHTML = `<div class="gsb-inner"><span class="gsb-icon">⚠️</span><span class="gsb-text">Falta la tabla <strong>cola_fechas</strong> en Supabase: sin ella los corrimientos de 0.75 días se redondean a 1. Créala en Supabase → SQL Editor: <code>create table if not exists cola_fechas (op_id text primary key, base date not null, dias numeric not null, updated_at timestamptz default now()); alter table cola_fechas disable row level security;</code></span></div>`;
+      box.classList.add('visible');
+      document.body.classList.add('has-pending-shift');
+      return;
+    }
     if (!list.length) {
       box.innerHTML = '';
       box.classList.remove('visible');
