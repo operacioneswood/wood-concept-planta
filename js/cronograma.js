@@ -84,19 +84,22 @@ const Cronograma = {
   },
 
   _shiftsBannerHtml() {
-    const shifts = App._lastPriorityShifts || [];
-    if (!shifts.length) return '';
-    const pushDays = Math.round((shifts[0].newDate - shifts[0].oldDate) / 86400000 * 10) / 10;
-    const rows = shifts.map(s => `
-      <li>${esc(s.op.noOp || s.op.name)} — ${this._fmtShort(s.oldDate)} → <strong>${this._fmtShort(s.newDate)}</strong></li>
+    const av = App._colaAviso;
+    if (!av || (!av.nuevos.length && !av.corridos.length)) return '';
+    const nom = o => esc(o.noOp ? `${o.noOp} · ${o.name}` : o.name);
+    const nuevos = av.nuevos.map(s => `
+      <li>🆕 ${nom(s.op)} — entra a la cola con ${s.delante} ítem${s.delante !== 1 ? 's' : ''} delante: <strong>${this._fmtShort(s.fecha)}</strong> <span class="cron-faint">(30 + ${s.delante} × 0.75 = ${Math.round(s.dias * 100) / 100} días hábiles)</span></li>
+    `).join('');
+    const corridos = av.corridos.map(s => `
+      <li>${nom(s.op)} — ${this._fmtShort(s.oldDate)} → <strong>${this._fmtShort(s.newDate)}</strong></li>
     `).join('');
     return `
       <div class="cron-shift-banner">
         <div class="cron-shift-hdr">
-          <span>📌 ${shifts.length} fecha${shifts.length !== 1 ? 's' : ''} límite se corrió ${pushDays} día${pushDays !== 1 ? 's' : ''} por una OP nueva en ${App._lastPriorityShiftProject ? esc(App._lastPriorityShiftProject) : 'un proyecto con prioridad'}</span>
+          <span>📌 Fechas de la cola "Enviado a fábrica" actualizadas: ${av.nuevos.length} ingreso${av.nuevos.length !== 1 ? 's' : ''}${av.corridos.length ? `, ${av.corridos.length} fecha${av.corridos.length !== 1 ? 's' : ''} corrida${av.corridos.length !== 1 ? 's' : ''} (0.75 días hábiles por ingreso)` : ''}</span>
           <button class="cron-shift-dismiss" id="btn-dismiss-shifts">✕</button>
         </div>
-        <ul class="cron-shift-list">${rows}</ul>
+        <ul class="cron-shift-list">${nuevos}${corridos}</ul>
       </div>
     `;
   },
@@ -117,7 +120,7 @@ ${this._sub === 'fabrica' ? this._renderFabrica() : this._renderPintura()}
       </div>
     `;
     wrap.querySelector('#btn-dismiss-shifts')?.addEventListener('click', () => {
-      App._lastPriorityShifts = [];
+      App._colaAviso = null;
       this._draw();
     });
     wrap.querySelectorAll('.cron-subtab').forEach(btn => {
