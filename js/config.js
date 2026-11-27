@@ -55,10 +55,11 @@ const PRIORITY_PUSH_DAYS = 5;
 
 // ── Fecha límite de la cola "Enviado a fábrica" ──────────────────
 // Un ítem que entra a la cola queda con: hoy + 30 días hábiles (fabricación) +
-// 0.75 días hábiles por cada ítem que tiene delante (espera para asignarse).
-// Cada ingreso nuevo corre 0.75 días hábiles a los ítems que quedan detrás en prioridad.
+// 1 día hábil por cada ítem que tiene delante (espera para asignarse).
+// Cada ingreso nuevo corre COLA_DIAS_POR_ITEM días hábiles a los ítems que quedan detrás en prioridad.
+// (Si se vuelve a usar un valor con decimales, p. ej. 0.75, hace falta la tabla cola_fechas en Supabase.)
 const COLA_DIAS_FABRICACION = 30;
-const COLA_DIAS_POR_ITEM    = 0.75;
+const COLA_DIAS_POR_ITEM    = 1;
 
 // Días hábiles de Wood Concept: lunes a sábado, menos los feriados de Panamá.
 function _pascua(y) {                       // algoritmo de Meeus/Jones/Butcher
