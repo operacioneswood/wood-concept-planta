@@ -88,7 +88,7 @@ const Cronograma = {
     if (!av || (!av.nuevos.length && !av.corridos.length)) return '';
     const nom = o => esc(o.noOp ? `${o.noOp} · ${o.name}` : o.name);
     const nuevos = av.nuevos.map(s => `
-      <li>🆕 ${nom(s.op)} — entra a la cola con ${s.delante} ítem${s.delante !== 1 ? 's' : ''} delante: <strong>${this._fmtShort(s.fecha)}</strong> <span class="cron-faint">(30 + ${s.delante} × 0.75 = ${Math.round(s.dias * 100) / 100} días hábiles)</span></li>
+      <li>🆕 ${nom(s.op)} — entra a la cola con ${s.delante} ítem${s.delante !== 1 ? 's' : ''} delante: <strong>${this._fmtShort(s.fecha)}</strong> <span class="cron-faint">(30 + ${s.delante} × ${COLA_DIAS_POR_ITEM} = ${Math.round(s.dias * 100) / 100} días hábiles)</span></li>
     `).join('');
     const corridos = av.corridos.map(s => `
       <li>${nom(s.op)} — ${this._fmtShort(s.oldDate)} → <strong>${this._fmtShort(s.newDate)}</strong></li>
@@ -96,7 +96,7 @@ const Cronograma = {
     return `
       <div class="cron-shift-banner">
         <div class="cron-shift-hdr">
-          <span>📌 Fechas de la cola "Enviado a fábrica" actualizadas: ${av.nuevos.length} ingreso${av.nuevos.length !== 1 ? 's' : ''}${av.corridos.length ? `, ${av.corridos.length} fecha${av.corridos.length !== 1 ? 's' : ''} corrida${av.corridos.length !== 1 ? 's' : ''} (0.75 días hábiles por ingreso)` : ''}</span>
+          <span>📌 Fechas de la cola "Enviado a fábrica" actualizadas: ${av.nuevos.length} ingreso${av.nuevos.length !== 1 ? 's' : ''}${av.corridos.length ? `, ${av.corridos.length} fecha${av.corridos.length !== 1 ? 's' : ''} corrida${av.corridos.length !== 1 ? 's' : ''} (${COLA_DIAS_POR_ITEM} día${COLA_DIAS_POR_ITEM !== 1 ? 's' : ''} hábil${COLA_DIAS_POR_ITEM !== 1 ? 'es' : ''} por ingreso)` : ''}</span>
           <button class="cron-shift-dismiss" id="btn-dismiss-shifts">✕</button>
         </div>
         <ul class="cron-shift-list">${nuevos}${corridos}</ul>
