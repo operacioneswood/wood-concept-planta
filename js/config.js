@@ -53,6 +53,49 @@ STATUS_DISPLAY['enviado a fabrica'] = { label: 'Enviado a fábrica', cls: 'sb-gr
 // fallback used before there's enough history to compute that duration.
 const PRIORITY_PUSH_DAYS = 5;
 
+// ── Fecha límite de la cola "Enviado a fábrica" ──────────────────
+// Un ítem que entra a la cola queda con: hoy + 30 días hábiles (fabricación) +
+// 0.75 días hábiles por cada ítem que tiene delante (espera para asignarse).
+// Cada ingreso nuevo corre 0.75 días hábiles a los ítems que quedan detrás en prioridad.
+const COLA_DIAS_FABRICACION = 30;
+const COLA_DIAS_POR_ITEM    = 0.75;
+
+// Días hábiles de Wood Concept: lunes a sábado, menos los feriados de Panamá.
+function _pascua(y) {                       // algoritmo de Meeus/Jones/Butcher
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100;
+  const d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(y, mes - 1, dia);
+}
+const _feriadosCache = {};
+function feriadosPanama(y) {
+  if (_feriadosCache[y]) return _feriadosCache[y];
+  const key = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const set = new Set();
+  [[1,1],[1,9],[5,1],[11,3],[11,4],[11,5],[11,10],[11,28],[12,8],[12,25]].forEach(([m, d]) => set.add(key(new Date(y, m - 1, d))));
+  // Día de los Caídos / Duelo Nacional: 20 de dic.; si cae domingo se pasa al lunes 21.
+  const duelo = new Date(y, 11, 20); if (duelo.getDay() === 0) duelo.setDate(21); set.add(key(duelo));
+  const p = _pascua(y);
+  [-48, -47, -2].forEach(off => { const d = new Date(p); d.setDate(d.getDate() + off); set.add(key(d)); });  // Carnaval (lun y mar) y Viernes Santo
+  return (_feriadosCache[y] = set);
+}
+function esDiaHabil(d) {
+  if (d.getDay() === 0) return false;       // domingo
+  const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return !feriadosPanama(d.getFullYear()).has(k);
+}
+// Suma n días hábiles (entero) a una fecha; n = 0 devuelve la misma fecha.
+function sumarDiasHabiles(date, n) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  let left = Math.round(n);
+  while (left > 0) { d.setDate(d.getDate() + 1); if (esDiaHabil(d)) left--; }
+  return d;
+}
+function diaKey(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+
 // ── Performance targets per role ─────────────────────────────
 const TARGETS = {
   ebanista:   { weekly: 5,  monthly: 20 },
