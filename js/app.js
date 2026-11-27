@@ -225,9 +225,9 @@ const App = {
   // ── Fecha límite de la cola "Enviado a fábrica" ───────────────────────
   // Reemplaza a la automatización de ClickUp (+85 días) y al viejo flujo de "propuesta + aprobar".
   // Cuando un ítem ENTRA a "Enviado a fábrica":
-  //   · su fecha límite = hoy + 30 días hábiles + 0.75 por cada ítem que tiene delante en la cola
+  //   · su fecha límite = hoy + 30 días hábiles + COLA_DIAS_POR_ITEM (1) por cada ítem que tiene delante en la cola
   //     (delante = proyectos con igual o mejor prioridad en el Tablero; los ya presentes en el mismo proyecto van primero)
-  //   · los ítems que quedan detrás (proyectos con menor prioridad) se corren 0.75 días hábiles.
+  //   · los ítems que quedan detrás (proyectos con menor prioridad) se corren COLA_DIAS_POR_ITEM días hábiles.
   // Los que salen de la cola no mueven a nadie. Días hábiles = lunes a sábado sin feriados de Panamá.
   // El 0.75 se acumula en la tabla cola_fechas (base + dias fraccionarios) para no redondear en cada ingreso.
   // "Visto" se reclama en Supabase, así que cada ingreso se aplica una sola vez aunque haya varias pantallas abiertas.
@@ -259,10 +259,14 @@ const App = {
 
     // Estado fraccionario guardado (si la tabla no existe se sigue con redondeo y se avisa).
     const estado = new Map();
-    try {
-      (await DB.getColaFechas() || []).forEach(r => estado.set(r.op_id, { base: isoToDate(r.base), dias: Number(r.dias) }));
-      this._colaTablaFalta = false;
-    } catch (e) { this._colaTablaFalta = true; console.warn('[App] tabla cola_fechas no existe:', e.message); }
+    // Con días enteros no hace falta guardar nada: el corrimiento es exacto desde la fecha actual.
+    const usaTabla = !Number.isInteger(COLA_DIAS_POR_ITEM);
+    this._colaTablaFalta = false;
+    if (usaTabla) {
+      try {
+        (await DB.getColaFechas() || []).forEach(r => estado.set(r.op_id, { base: isoToDate(r.base), dias: Number(r.dias) }));
+      } catch (e) { this._colaTablaFalta = true; console.warn('[App] tabla cola_fechas no existe:', e.message); }
+    }
 
     const priority = this.buildPriorities(this._dbData);
     const rango = op => { const i = priority.indexOf(op.project); return i === -1 ? Infinity : i; };
@@ -311,7 +315,7 @@ const App = {
     }
 
     if (reintentar.length) await DB.unmarkOpsSeen(reintentar).catch(e => console.warn('[App] unmarkOpsSeen:', e.message));
-    if (filas.length && !this._colaTablaFalta) {
+    if (filas.length && usaTabla && !this._colaTablaFalta) {
       // una fila por op (la última gana)
       const ultimo = new Map(filas.map(f => [f.op_id, f]));
       await DB.setColaFechas([...ultimo.values()]).catch(e => console.warn('[App] no se guardó cola_fechas:', e.message));
