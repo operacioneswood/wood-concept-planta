@@ -230,6 +230,37 @@ const DB = {
     return this._q(sb => sb.from('cron_seen_ops').upsert(rows, { onConflict: 'op_id', ignoreDuplicates: true }));
   },
 
+  // Reclama los ids (solo los que nadie había visto) y devuelve un Set con los que SÍ reclamó
+  // este equipo — así dos pantallas abiertas a la vez no aplican dos veces el mismo ingreso.
+  async claimOpsSeen(opIds) {
+    if (!opIds.length) return new Set();
+    const rows = opIds.map(op_id => ({ op_id }));
+    const data = await this._q(sb => sb.from('cron_seen_ops')
+      .upsert(rows, { onConflict: 'op_id', ignoreDuplicates: true }).select('op_id'));
+    return new Set((data || []).map(r => r.op_id));
+  },
+
+  // Deshace el reclamo (p. ej. si ClickUp rechazó la fecha) para que el próximo sync lo reintente.
+  async unmarkOpsSeen(opIds) {
+    if (!opIds.length) return;
+    const { error } = await this._sb.from('cron_seen_ops').delete().in('op_id', opIds);
+    if (error) throw error;
+  },
+
+  // ════════════════════════════════════════════════════════
+  // COLA_FECHAS  (fecha límite de la cola "Enviado a fábrica":
+  //   fecha = sumar(base, round(dias)) días hábiles; dias admite fracciones de 0.75
+  //   para que los corrimientos no se redondeen en cada ingreso)
+  // ════════════════════════════════════════════════════════
+  async getColaFechas() {
+    return this._q(sb => sb.from('cola_fechas').select('op_id,base,dias'));
+  },
+
+  async setColaFechas(rows) {
+    if (!rows.length) return;
+    return this._q(sb => sb.from('cola_fechas').upsert(rows, { onConflict: 'op_id' }));
+  },
+
   // ════════════════════════════════════════════════════════
   // CRON_PENDING_SHIFT  (one accumulating fecha-límite proposal per
   // triggering project, awaiting manual approval — shared across every
@@ -391,6 +422,14 @@ const DB = {
         created_at       timestamptz default now(),
         unique(tipo, origen)
       );
+
+      create table if not exists cola_fechas (
+        op_id            text primary key,
+        base             date not null,
+        dias             numeric not null,
+        updated_at       timestamptz default now()
+      );
+      alter table cola_fechas disable row level security;
     `;
     const { error } = await this._sb.rpc('exec_sql', { sql }).single().catch(() => ({ error: null }));
     // exec_sql may not exist — caller should run SQL manually in Supabase dashboard
