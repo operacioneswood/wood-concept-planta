@@ -4,7 +4,7 @@
 //
 // Lee la tabla compartida `reprocesos` de Supabase. Las respuestas del
 // formulario de reprocesos llegan solas (las manda un Apps Script desde la
-// hoja de respuestas) y también se pueden agregar a mano. Cada reproceso se
+// hoja de respuestas); "Nuevo reproceso" abre ese mismo formulario oficial. Cada reproceso se
 // marca "En sitio" o "Regresa a fábrica" y, al terminar, se oculta de la
 // lista de abiertos (queda guardado en "Ver terminados").
 // ─────────────────────────────────────────────────────────────
@@ -210,7 +210,7 @@ const Reprocesos = {
             <option value="">Cualquier origen</option>
             ${['diseno', 'fabrica', 'instalacion', 'cliente'].map(o => `<option value="${o}" ${this._f.origen === o ? 'selected' : ''}>${{ diseno: 'Diseño', fabrica: 'Fábrica', instalacion: 'Instalación', cliente: 'Cliente' }[o]}</option>`).join('')}
           </select>
-          <button class="btn-primary btn-sm" data-rp="nuevo">＋ Nuevo reproceso</button>
+          <button class="btn-primary btn-sm" data-rp="nuevo" title="Abre el formulario oficial de reprocesos">＋ Nuevo reproceso</button>
         </div>
         <div class="rp-tabs">
           <button class="rp-tab ${this._f.ver === 'abiertos' ? 'on' : ''}" data-rp="ver" data-v="abiertos">Abiertos (${abiertos})</button>
@@ -363,8 +363,21 @@ const Reprocesos = {
     }
   },
 
-  // ── Agregar a mano ───────────────────────────────────────────
+  // ── Nuevo reproceso: SIEMPRE por el formulario oficial ───────
+  // El botón abre el formulario de Google en otra pestaña (con la fecha de hoy
+  // ya puesta). Al enviarlo, la respuesta llega sola a esta lista.
+  _FORM_URL: 'https://docs.google.com/forms/d/e/1FAIpQLSeBB2x_LCWqHBhl1GNYbBx5Px1FOeaRw8HMU6EaMXF_zER7sw/viewform',
   _nuevo() {
+    const now = new Date();
+    const p = new URLSearchParams({ usp: 'pp_url' });
+    p.set('entry.1847747903_year',  String(now.getFullYear()));
+    p.set('entry.1847747903_month', String(now.getMonth() + 1));
+    p.set('entry.1847747903_day',   String(now.getDate()));
+    window.open(`${this._FORM_URL}?${p.toString()}`, '_blank', 'noopener');
+  },
+
+  // (Ya no se usa: formulario manual anterior, reemplazado por el formulario oficial.)
+  _nuevoManual() {
     document.getElementById('rp-modal')?.remove();
     const hoy = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
     const m = document.createElement('div');
