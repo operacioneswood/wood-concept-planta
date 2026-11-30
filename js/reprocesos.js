@@ -367,13 +367,64 @@ const Reprocesos = {
   // El botón abre el formulario de Google en otra pestaña (con la fecha de hoy
   // ya puesta). Al enviarlo, la respuesta llega sola a esta lista.
   _FORM_URL: 'https://docs.google.com/forms/d/e/1FAIpQLSeBB2x_LCWqHBhl1GNYbBx5Px1FOeaRw8HMU6EaMXF_zER7sw/viewform',
-  _nuevo() {
+  // Primero se elige la OP (buscador); el formulario se abre con la OP y el cliente ya llenos.
+  _abrirForm(op) {
     const now = new Date();
     const p = new URLSearchParams({ usp: 'pp_url' });
     p.set('entry.1847747903_year',  String(now.getFullYear()));
     p.set('entry.1847747903_month', String(now.getMonth() + 1));
     p.set('entry.1847747903_day',   String(now.getDate()));
+    if (op) {
+      const nombre = (op.name || '').trim(), proy = (op.project || '').trim();
+      let etiqueta = String(op.noOp).trim() + (nombre ? ' · ' + nombre : '') + (proy ? ' (' + proy + ')' : '');   // mismo formato que el botón de reproceso de la bitácora
+      if (etiqueta.length > 250) etiqueta = etiqueta.slice(0, 247) + '...';
+      p.set('entry.1674418086', proy);        // Cliente
+      p.set('entry.1601530923', etiqueta);    // OP
+    }
     window.open(`${this._FORM_URL}?${p.toString()}`, '_blank', 'noopener');
+  },
+
+  _nuevo() {
+    document.getElementById('rp-modal')?.remove();
+    const vistos = new Set();
+    const ops = this._ops.filter(o => o.noOp && !vistos.has(o.id) && vistos.add(o.id))
+      .sort((a, b) => String(a.project || '').localeCompare(String(b.project || '')) || String(a.noOp).localeCompare(String(b.noOp), undefined, { numeric: true }));
+    const m = document.createElement('div');
+    m.id = 'rp-modal';
+    m.className = 'rp-ov';
+    m.innerHTML = `
+      <div class="rp-card-modal">
+        <div class="rp-mh"><b>＋ Nuevo reproceso — elige la OP</b><button class="rp-x" data-m="x">✕</button></div>
+        <div class="rp-pick">
+          <input type="search" class="rp-pick-q" placeholder="Buscar por número de OP, descripción o proyecto..." autocomplete="off">
+          <div class="rp-pick-list"></div>
+          <div class="rp-pick-foot">
+            <span class="rp-dim">Al elegir la OP se abre el formulario oficial con la OP y el cliente ya llenos.</span>
+            <button class="btn-secondary btn-sm" data-m="sinop">Continuar sin elegir OP</button>
+          </div>
+        </div>
+      </div>`;
+    document.body.appendChild(m);
+    const q = m.querySelector('.rp-pick-q'), list = m.querySelector('.rp-pick-list');
+    const pintar = () => {
+      const t = this._norm(q.value);
+      const f = ops.filter(o => !t || this._norm(`${o.noOp} ${o.name} ${o.project}`).includes(t)).slice(0, 60);
+      list.innerHTML = f.length
+        ? f.map(o => `<button class="rp-pick-item" data-id="${esc(o.id)}"><span><b>${esc(o.noOp)}</b> · ${esc(o.name || '')}</span><span class="rp-dim">${esc(o.project || '')}</span></button>`).join('')
+        : '<div class="rp-dim" style="padding:12px">Ninguna OP coincide. Puedes continuar sin elegir OP y escribirla en el formulario.</div>';
+    };
+    pintar();
+    q.addEventListener('input', pintar);
+    q.focus();
+    m.addEventListener('click', e => {
+      if (e.target === m || e.target.closest('[data-m="x"]')) { m.remove(); return; }
+      if (e.target.closest('[data-m="sinop"]')) { m.remove(); this._abrirForm(null); return; }
+      const it = e.target.closest('.rp-pick-item');
+      if (!it) return;
+      const op = ops.find(o => o.id === it.dataset.id);
+      m.remove();
+      this._abrirForm(op || null);
+    });
   },
 
   // (Ya no se usa: formulario manual anterior, reemplazado por el formulario oficial.)
@@ -468,6 +519,15 @@ const Reprocesos = {
 .rp-mb input,.rp-mb select,.rp-mb textarea{font-size:16px;padding:7px 9px;border:1px solid #d8d2cb;border-radius:7px;background:#fff;font-family:inherit}
 .rp-full{grid-column:1/-1}
 .rp-mf{display:flex;justify-content:flex-end;gap:8px;padding:0 16px 14px}
+.rp-pick{padding:14px 16px}
+.rp-pick-q{width:100%;font-size:16px;padding:9px 11px;border:1px solid #d8d2cb;border-radius:8px;background:#fff;font-family:inherit;box-sizing:border-box}
+.rp-pick-list{margin-top:10px;max-height:52vh;overflow:auto;border:1px solid #e3ddd4;border-radius:8px;background:#fff}
+.rp-pick-item{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;padding:9px 12px;border:0;border-bottom:1px solid #eee8df;background:#fff;font-size:14px;font-family:inherit;cursor:pointer}
+.rp-pick-item:last-child{border-bottom:0}
+.rp-pick-item:hover{background:#f4eeea}
+.rp-pick-item b{color:#8B1A1A}
+.rp-pick-item .rp-dim{font-size:12px}
+.rp-pick-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;font-size:12px}
 @media(max-width:560px){.rp-mb{grid-template-columns:1fr}}
 `;
     document.head.appendChild(st);
