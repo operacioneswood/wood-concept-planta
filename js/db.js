@@ -224,6 +224,12 @@ const DB = {
     return new Set((rows || []).map(r => r.op_id));
   },
 
+  // op_id → fecha en que se vio por primera vez (para detectar OPs que VUELVEN a entrar a la cola).
+  async getSeenMap() {
+    const rows = await this._q(sb => sb.from('cron_seen_ops').select('op_id, seen_at').limit(10000));
+    return new Map((rows || []).map(r => [r.op_id, new Date(r.seen_at)]));
+  },
+
   async markOpsSeen(opIds) {
     if (!opIds.length) return;
     const rows = opIds.map(op_id => ({ op_id }));
