@@ -237,24 +237,39 @@ const App = {
     const ops = this._data?.ops;
     if (!ops?.length) return;
 
-    let seenIds;
-    try { seenIds = await DB.getSeenOpIds(); }
+    let seenMap;
+    try { seenMap = await DB.getSeenMap(); }
     catch (e) { console.warn('[App] cron_seen_ops no responde; fechas de la cola sin actualizar:', e.message); return; }
 
     const cola   = ops.filter(op => op.status === 'enviado a fabrica');
-    const nuevos = cola.filter(op => !seenIds.has(op.id));
-    if (!nuevos.length) return;
+
+    // ¿Es un ingreso nuevo? Dos casos:
+    //  1) nunca se había visto → se reclama con su propio id;
+    //  2) ya se había visto, pero VOLVIÓ a entrar a la cola (p. ej. estaba en "pendiente por obra"): su fecha
+    //     "ENVÍO A FÁBRICA" es de un día posterior a la última vez que se vio (y no es futura) → se reclama con
+    //     la clave "id@AAAA-MM-DD", así cada reingreso se aplica una sola vez aunque haya varias pantallas abiertas.
+    const hoyKey = diaKey(new Date());
+    const claveDe = op => {
+      const visto = seenMap.get(op.id);
+      if (!visto) return op.id;
+      const ev = op.envioFabrica ? diaKey(op.envioFabrica) : null;
+      if (ev && ev > diaKey(visto) && ev <= hoyKey) { const k = `${op.id}@${ev}`; return seenMap.has(k) ? null : k; }
+      return null;
+    };
+    const candidatos = cola.map(op => ({ op, clave: claveDe(op) })).filter(x => x.clave);
+    if (!candidatos.length) return;
 
     // Primera vez que corre: solo se registra la cola actual como punto de partida.
-    if (seenIds.size === 0) {
-      await DB.markOpsSeen(nuevos.map(op => op.id)).catch(e => console.warn('[App] markOpsSeen:', e.message));
+    if (seenMap.size === 0) {
+      await DB.markOpsSeen(candidatos.map(x => x.op.id)).catch(e => console.warn('[App] markOpsSeen:', e.message));
       return;
     }
 
     let claimed;
-    try { claimed = await DB.claimOpsSeen(nuevos.map(op => op.id)); }
+    try { claimed = await DB.claimOpsSeen(candidatos.map(x => x.clave)); }
     catch (e) { console.warn('[App] no se pudo reclamar los ingresos:', e.message); return; }
-    const mios = nuevos.filter(op => claimed.has(op.id));
+    const claveDeOp = new Map(candidatos.map(x => [x.op.id, x.clave]));
+    const mios = candidatos.filter(x => claimed.has(x.clave)).map(x => x.op);
     if (!mios.length) return;
 
     // Estado fraccionario guardado (si la tabla no existe se sigue con redondeo y se avisa).
@@ -287,7 +302,7 @@ const App = {
       const fecha    = sumarDiasHabiles(hoy, dias);
 
       try { await PlantaAPI.setDueDate(n.id, fecha.getTime()); }
-      catch (e) { console.warn('[App] no se pudo poner la fecha de', n.noOp, e.message); reintentar.push(n.id); continue; }
+      catch (e) { console.warn('[App] no se pudo poner la fecha de', n.noOp, e.message); reintentar.push(claveDeOp.get(n.id)); continue; }
       const antes = n.salidaFabrica;
       n.salidaFabrica = fecha;
       estado.set(n.id, { base: hoy, dias });
