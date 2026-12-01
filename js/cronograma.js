@@ -480,6 +480,7 @@ if (this._sub === 'empaque') return this._renderEmpaque();
 
   // ── Print single project schedule ─────────────────────────
   _printProyecto(projName, ops) {
+    ops = ops.filter(op => normStr(op.status || '') !== 'pendiente por obra');   // lo pendiente por obra no sale en la impresión
     const today  = new Date();
     const months = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
     const todayFmt = `${today.getDate()} de ${months[today.getMonth()]} de ${today.getFullYear()}`;
@@ -493,7 +494,7 @@ if (this._sub === 'empaque') return this._renderEmpaque();
 
     const rows = sorted.map((op, idx) => {
       const saved      = this._cmtGet('fabrica', op.id);
-      const comentario = saved || (op.status === 'pendiente por obra' ? 'Pendiente por obra' : '');
+      const comentario = saved || '';
       return `<tr>
         <td class="td-num">${idx + 1}</td>
         <td class="td-op">${esc(op.noOp || '—')}</td>
