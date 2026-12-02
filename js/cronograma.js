@@ -283,6 +283,7 @@ applySearch();
       const etapa = (STATUS_DISPLAY[k] || {}).label || (typeof STAGE_LABELS !== 'undefined' && STAGE_LABELS[k]) || op.statusRaw || op.status || '';
       return {
         start:  d,
+        tag:    (op.project || '').split('/')[0].trim(),   // solo el nombre del proyecto (lo que va antes del primer "/")
         title:  op.noOp || op.name,
         sub:    op.noOp ? op.name : '',
         search: `${op.project || ''} ${etapa}`,
