@@ -138,6 +138,7 @@ ${this._sub === 'fabrica' ? this._renderFabrica() : this._renderPintura()}
     const printBtn = wrap.querySelector('#btn-print-pintura');
     if (printBtn) printBtn.addEventListener('click', () => this._printPintura());
     this._bindEdits(wrap);
+    if (this._sub === 'fabrica' && this._fabView === 'calendario') this._mountCalendario(wrap);
 const prtEmp = wrap.querySelector('#btn-print-empaque');
 if (prtEmp) prtEmp.addEventListener('click', () => this._printEmpaque());
 wrap.querySelectorAll('.cron-empaque-comment-inp').forEach(inp => inp.addEventListener('input', () => this._cmtSet('empaque', inp.dataset.opid, inp.value)));
@@ -163,11 +164,13 @@ applySearch();
       <div class="cron-view-toggle">
         <button class="cron-view-btn ${this._fabView === 'proyecto' ? 'active' : ''}" data-view="proyecto">Por proyecto</button>
         <button class="cron-view-btn ${this._fabView === 'urgencia' ? 'active' : ''}" data-view="urgencia">Por urgencia</button>
+        <button class="cron-view-btn ${this._fabView === 'calendario' ? 'active' : ''}" data-view="calendario">📅 Calendario</button>
       </div>
     `;
   },
 
   _renderFabrica() {
+    if (this._fabView === 'calendario') return this._fabViewToggle() + '<div id="cron-cal"></div>';
     return this._fabView === 'urgencia'
       ? this._fabViewToggle() + this._renderFabricaUrgencia()
       : this._fabViewToggle() + this._renderFabricaProyecto();
@@ -264,6 +267,41 @@ applySearch();
         </div>
       `;
     }).join('');
+  },
+
+  // ── 📅 Calendario: las OPs de fábrica en un mes, según su fecha límite ──
+  _mountCalendario(wrap) {
+    const root = wrap.querySelector('#cron-cal');
+    if (!root || typeof Calendario === 'undefined') return;
+    const COLORS = { 'cron-red': '#c0392b', 'cron-amber': '#d68910', 'cron-green': '#2e8b57' };
+    const conFecha = this._ops.filter(op => this._effectiveDate(op));
+    const sinFecha = this._ops.length - conFecha.length;
+    const events = conFecha.map(op => {
+      const d  = this._effectiveDate(op);
+      const st = this._statusInfo(d);
+      const k  = normStr(op.status || '');
+      const etapa = (STATUS_DISPLAY[k] || {}).label || (typeof STAGE_LABELS !== 'undefined' && STAGE_LABELS[k]) || op.statusRaw || op.status || '';
+      return {
+        start:  d,
+        title:  op.noOp || op.name,
+        sub:    op.noOp ? op.name : '',
+        search: `${op.project || ''} ${etapa}`,
+        color:  COLORS[st.cls] || '#888',
+        tip:    `${op.project || 'Sin proyecto'}\n${op.noOp ? op.noOp + ' · ' : ''}${op.name}\nEtapa: ${etapa || '—'}\nFecha límite: ${this._fmtLong(d)} (${st.label})`,
+      };
+    });
+    Calendario.render(root, {
+      key:    'planta-fabrica',
+      events,
+      query:  this._search || '',
+      legend: [
+        { color: COLORS['cron-red'],   label: 'Vencido / ≤ 3 días' },
+        { color: COLORS['cron-amber'], label: '4–7 días' },
+        { color: COLORS['cron-green'], label: 'Más de 7 días' },
+      ],
+      note: sinFecha ? `${sinFecha} OP${sinFecha !== 1 ? 's' : ''} sin fecha límite no aparece${sinFecha !== 1 ? 'n' : ''} en el calendario.` : '',
+    });
+    wrap.querySelector('#cron-search')?.addEventListener('input', e => Calendario.filter(root, e.target.value));
   },
 
   _renderFabricaUrgencia() {
