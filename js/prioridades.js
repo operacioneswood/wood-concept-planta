@@ -10,13 +10,17 @@
 //     (dentro del proyecto se respeta el orden actual de sus fechas);
 //   · todas las OPs forman una sola fila ordenada por turno (empate: va
 //     primero el proyecto con mejor prioridad).
+//   · los proyectos marcados "🏗 En instalación" van al frente: sus OPs
+//     ocupan los primeros lugares de la fila (intercaladas entre ellos con
+//     la misma regla) y después sigue el resto.
 //
 // La "fecha ideal" de cada OP es la misma lista de fechas que ya existen,
 // repartida en ese orden: la 1ª fecha más temprana para el 1º de la fila,
 // la 2ª para el 2º, etc. Así no se inventa capacidad: solo se mide si el
 // orden de las fechas actuales coincide con el orden de prioridad.
 //
-// No escribe nada en ClickUp ni en la base de datos.
+// No escribe nada en ClickUp. (La marca de instalación la guarda el
+// Cronograma con sus comentarios compartidos.)
 // ──
 
 const RevisionOrden = {
@@ -48,7 +52,7 @@ const RevisionOrden = {
   },
 
   // ── Cálculo ──
-  analizar(ops, priority, cfg) {
+  analizar(ops, priority, cfg, esUrgente = () => false) {
     const hoy = this._dia(new Date());
     const activas = (ops || []).filter(o => !this._EXCLUIR.includes(this._norm(o.status)));
     const conFecha = activas.filter(o => o.salidaFabrica);
@@ -62,24 +66,29 @@ const RevisionOrden = {
       if (!porProyecto.has(p)) porProyecto.set(p, []);
       porProyecto.get(p).push(op);
     }
-    const proyectos = [...porProyecto.keys()].sort((a, b) => (idx(a) - idx(b)) || a.localeCompare(b));
+    // Primero los proyectos en instalación, luego el resto; cada grupo por orden del Tablero.
+    const proyectos = [...porProyecto.keys()].sort((a, b) =>
+      ((esUrgente(b) ? 1 : 0) - (esUrgente(a) ? 1 : 0)) || (idx(a) - idx(b)) || a.localeCompare(b));
     const info = new Map();
+    let rU = 0, rN = 0;
     proyectos.forEach((p, r) => {
       const enTablero = idx(p) !== Infinity;
-      const peso = !enTablero ? cfg.resto : r === 0 ? cfg.p1 : r === 1 ? cfg.p2 : cfg.resto;
-      info.set(p, { rango: r, enTablero, peso, tablero: enTablero ? idx(p) + 1 : null });
+      const urgente = !!esUrgente(p);
+      const g = urgente ? rU++ : rN++;           // lugar dentro de su grupo
+      const peso = !enTablero ? cfg.resto : g === 0 ? cfg.p1 : g === 1 ? cfg.p2 : cfg.resto;
+      info.set(p, { rango: r, enTablero, peso, urgente, tablero: enTablero ? idx(p) + 1 : null });
     });
 
     // Turnos: k / peso, respetando el orden actual dentro de cada proyecto.
     const fila = [];
     for (const p of proyectos) {
-      const { peso, rango } = info.get(p);
+      const { peso, rango, urgente } = info.get(p);
       porProyecto.get(p)
         .slice()
         .sort((a, b) => (a.salidaFabrica - b.salidaFabrica) || String(a.noOp || '').localeCompare(String(b.noOp || ''), undefined, { numeric: true }))
-        .forEach((op, k) => fila.push({ op, proyecto: p, rango, peso, turno: (k + 1) / peso }));
+        .forEach((op, k) => fila.push({ op, proyecto: p, rango, peso, urgente, turno: (k + 1) / peso }));
     }
-    fila.sort((a, b) => (a.turno - b.turno) || (a.rango - b.rango) || (a.op.salidaFabrica - b.op.salidaFabrica));
+    fila.sort((a, b) => ((b.urgente ? 1 : 0) - (a.urgente ? 1 : 0)) || (a.turno - b.turno) || (a.rango - b.rango) || (a.op.salidaFabrica - b.op.salidaFabrica));
 
     // Fecha ideal = las mismas fechas, repartidas en el orden de la fila.
     const slots = conFecha.map(o => this._dia(o.salidaFabrica)).sort((a, b) => a - b);
@@ -114,15 +123,19 @@ const RevisionOrden = {
       esperado: fila.slice(0, K).filter(f => f.proyecto === p).length,
     })).filter(r => r.real || r.esperado);
 
-    return { fila, inversiones, pares, cumplimiento, fuera, sinFecha, excluidas: (ops || []).length - activas.length, reparto, K, info };
+    return { fila, inversiones, pares, cumplimiento, fuera, sinFecha, excluidas: (ops || []).length - activas.length, reparto, K, info, proyectos };
   },
 
   // ── Vista ──
-  render(root, { ops, priority, onChange }) {
+  //   esUrgente(proyecto) → true si está marcado "En instalación"
+  //   setUrgente(proyecto, on) → guarda la marca (lo hace el Cronograma)
+  render(root, opts) {
     if (!root) return;
+    const { ops, priority, onChange, esUrgente = () => false, setUrgente } = opts;
     const cfg = this._cfg();
-    const r   = this.analizar(ops, priority, cfg);
+    const r   = this.analizar(ops, priority, cfg, esUrgente);
     const e   = s => this._esc(s);
+    const inst = p => r.info.get(p)?.urgente ? '<span title="En instalación: sus OPs van al frente">🏗 </span>' : '';
 
     const card = (num, label, cls = '') =>
       `<div style="flex:1;min-width:150px;background:#fff;border:1px solid var(--border,#e5e2dc);border-radius:10px;padding:12px 14px">
@@ -136,9 +149,9 @@ const RevisionOrden = {
       const desvTxt = f.desv === 0 ? '0' : (f.desv > 0 ? `+${f.desv}` : `${f.desv}`);
       const desvCls = !malo ? 'cron-green' : f.desv > 0 ? 'cron-red' : 'cron-amber';
       const desvTip = f.desv > 0 ? 'Vence más tarde de lo que le toca por prioridad' : f.desv < 0 ? 'Vence antes de lo que le toca por prioridad' : 'En su lugar';
-      return `<tr>
+      return `<tr${f.urgente ? ' style="background:#fff7e6"' : ''}>
         <td class="cron-faint">${f.pos}</td>
-        <td class="cron-proyecto">${e(this._corto(f.proyecto))}</td>
+        <td class="cron-proyecto">${inst(f.proyecto)}${e(this._corto(f.proyecto))}</td>
         <td>${r.info.get(f.proyecto).enTablero ? `#${r.info.get(f.proyecto).tablero}` : '<span class="cron-faint" title="No está en el Tablero">—</span>'} <span class="cron-faint">(peso ${f.peso})</span></td>
         <td>${f.op.noOp ? `<span class="cron-op-num">${e(f.op.noOp)}</span>` : '<span class="cron-faint">—</span>'}</td>
         <td class="cron-name">${e(f.op.name)}</td>
@@ -154,12 +167,18 @@ const RevisionOrden = {
       const pe = r.K ? Math.round(x.esperado / r.K * 100) : 0;
       const dif = x.real - x.esperado;
       return `<tr>
-        <td class="cron-proyecto">${e(this._corto(x.proyecto))}</td>
+        <td class="cron-proyecto">${inst(x.proyecto)}${e(this._corto(x.proyecto))}</td>
         <td>${x.enTablero ? `#${x.tablero}` : '—'} <span class="cron-faint">(peso ${x.peso})</span></td>
         <td>${x.real} <span class="cron-faint">(${pr}%)</span></td>
         <td>${x.esperado} <span class="cron-faint">(${pe}%)</span></td>
         <td>${dif === 0 ? '<span class="cron-faint">0</span>' : `<span class="cron-badge ${dif > 0 ? 'cron-amber' : 'cron-red'}">${dif > 0 ? '+' : ''}${dif}</span>`}</td>
       </tr>`;
+    }).join('');
+
+    const chips = r.proyectos.map(p => {
+      const on = !!r.info.get(p)?.urgente;
+      return `<button type="button" class="ro-inst" data-proj="${e(p)}" title="${e(p)}" ${setUrgente ? '' : 'disabled'}
+        style="padding:4px 10px;border-radius:14px;font-size:12px;font-weight:600;cursor:pointer;border:1px solid ${on ? '#d68910' : 'var(--border,#ddd)'};background:${on ? '#fdebd0' : '#fff'};color:${on ? '#7e5109' : 'var(--text,#333)'}">${on ? '🏗 ' : ''}${e(this._corto(p))}</button>`;
     }).join('');
 
     const inp = (k, v, w = 52) => `<input type="number" min="${k === 'tol' ? 0 : 0.5}" step="${k === 'tol' ? 1 : 0.5}" data-rk="${k}" value="${v}" style="width:${w}px;padding:4px 6px;border:1px solid var(--border,#ddd);border-radius:6px">`;
@@ -175,6 +194,10 @@ const RevisionOrden = {
         <span>Resto ${inp('resto', cfg.resto)}</span>
         <span>Tolerancia ${inp('tol', cfg.tol)} días</span>
       </div>
+      ${chips ? `<div style="margin:0 0 14px">
+        <div style="font-size:12px;color:var(--text-muted,#666);margin-bottom:6px"><strong>🏗 En instalación:</strong> toca los proyectos que ya están instalando. Sus OPs pasan al frente de la fila (antes que el resto, sin importar su lugar en el Tablero).</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">${chips}</div>
+      </div>` : ''}
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
         ${card(`<span style="${tone}">${r.cumplimiento}%</span>`, 'Cumplimiento del orden (pares de OPs en el orden correcto)')}
         ${card(r.inversiones, `Inversiones (de ${r.pares} pares con fechas distintas)`)}
@@ -210,7 +233,13 @@ const RevisionOrden = {
       const c = this._cfg();
       c[i.dataset.rk] = Number(i.value);
       this._saveCfg(c);
-      if (onChange) onChange(); else this.render(root, { ops, priority, onChange });
+      if (onChange) onChange(); else this.render(root, opts);
+    }));
+    root.querySelectorAll('.ro-inst').forEach(b => b.addEventListener('click', () => {
+      if (!setUrgente) return;
+      const p = b.dataset.proj;
+      setUrgente(p, !esUrgente(p));
+      if (onChange) onChange(); else this.render(root, opts);
     }));
   },
 };
