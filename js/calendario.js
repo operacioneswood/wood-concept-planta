@@ -7,7 +7,8 @@
 //
 //   Calendario.render(contenedor, {
 //     key:    'fabrica',            // recuerda el mes que se está viendo
-//     events: [{ start: Date, end?: Date, title, sub?, tip?, color, faded?, dashed? }],
+//     events: [{ start: Date, end?: Date, title, sub?, tag?, tip?, color, faded?, dashed? }],
+//              (tag = nombre corto del proyecto, se muestra arriba del número de OP)
 //     legend: [{ color, label }],   // opcional
 //     note:   'texto bajo el mes',  // opcional (p. ej. "3 OPs sin fecha")
 //     query:  'texto de búsqueda',  // opcional, filtra los ítems
@@ -59,6 +60,7 @@ const Calendario = {
 .cal-ev{display:block;font-size:11.5px;line-height:1.3;padding:3px 6px;border-radius:5px;border-left:3px solid;overflow:hidden;cursor:default}
 .cal-ev b{font-weight:700;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cal-ev .cal-sub{opacity:.8;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:11px}
+.cal-ev .cal-tag{display:block;font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;opacity:.65;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cal-ev.cal-cont{opacity:.7}
 .cal-ev.cal-faded{opacity:.45}
 .cal-ev.cal-dashed{border-left-style:dashed}
@@ -115,10 +117,10 @@ const Calendario = {
       const chips = items.map((it, idx) => {
         const ev   = it.ev;
         const cont = it.multi && !it.first && !isMon;          // continuación de un evento de varios días
-        const q    = this._norm(`${ev.title} ${ev.sub || ''} ${ev.search || ''}`);
+        const q    = this._norm(`${ev.tag || ''} ${ev.title} ${ev.sub || ''} ${ev.search || ''}`);
         const cls  = ['cal-ev', cont ? 'cal-cont' : '', ev.faded ? 'cal-faded' : '', ev.dashed ? 'cal-dashed' : '', idx >= limit ? 'cal-hidden cal-over' : ''].filter(Boolean).join(' ');
         const color = ev.color || '#888';
-        return `<span class="${cls}" data-q="${this._esc(q)}" style="border-left-color:${color};background:${color}1f;color:#222" title="${this._esc(ev.tip || [ev.title, ev.sub].filter(Boolean).join('\n'))}"><b>${cont ? '↳ ' : ''}${this._esc(ev.title)}</b>${ev.sub && !cont ? `<span class="cal-sub">${this._esc(ev.sub)}</span>` : ''}</span>`;
+        return `<span class="${cls}" data-q="${this._esc(q)}" style="border-left-color:${color};background:${color}1f;color:#222" title="${this._esc(ev.tip || [ev.tag, ev.title, ev.sub].filter(Boolean).join('\n'))}">${ev.tag && !cont ? `<span class="cal-tag">${this._esc(ev.tag)}</span>` : ''}<b>${cont ? '↳ ' : ''}${this._esc(ev.title)}</b>${ev.sub && !cont ? `<span class="cal-sub">${this._esc(ev.sub)}</span>` : ''}</span>`;
       }).join('');
       const extra = items.length > this._MAX_PER_DAY
         ? `<button type="button" class="cal-more" data-day="${k}">${open ? 'Ver menos' : `+${items.length - this._MAX_PER_DAY} más`}</button>` : '';
