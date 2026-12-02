@@ -31,7 +31,7 @@ const Cronograma = {
   // ── Comentarios compartidos (Supabase: cron_comentarios) ──────────────
   // Se guardan en la base de datos para que todos los equipos los vean. Si la
   // tabla no responde, se usa localStorage como respaldo (solo en ese equipo).
-  _LS:    { fabrica: 'wp_cron_comment_', pintura: 'wp_cron_pintura_comment_', empaque: 'wp_cron_empaque_comment_' },
+  _LS:    { fabrica: 'wp_cron_comment_', pintura: 'wp_cron_pintura_comment_', empaque: 'wp_cron_empaque_comment_', javier: 'wp_cron_javier_' },   // javier = '1' → la OP no sale en la impresión del cronograma de pintura
   _cmt:   {},      // 'tipo|opId' → texto
   _cmtOk: false,   // true cuando la tabla compartida está disponible
   _cmtT:  {},      // temporizadores de guardado pendientes
@@ -346,10 +346,18 @@ applySearch();
     return 'laca';
   },
 
-  _pinturaRowHtml(op) {
+  // Botón "Javier" (solo en la tabla de Javier): activo = la OP no sale en la impresión.
+  _javierBtnStyle(on) {
+    return on
+      ? 'background:#b45309;color:#fff;border:1px solid #b45309;border-radius:6px;padding:3px 10px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap'
+      : 'background:#fff;color:#b45309;border:1px solid #d6a46a;border-radius:6px;padding:3px 10px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap';
+  },
+
+  _pinturaRowHtml(op, showJavier = false) {
     const st = this._statusInfo(op.salidaFabrica);
+    const jOn = showJavier && !!this._cmtGet('javier', op.id);
     return `
-      <tr>
+      <tr${jOn ? ' style="opacity:.55"' : ''}>
         <td class="cron-proyecto">${esc(op.project || '—')}</td>
         <td>${op.noOp ? `<span class="cron-op-num">${esc(op.noOp)}</span>` : '<span class="cron-faint">—</span>'}</td>
         <td class="cron-name">${esc(op.name)}</td>
@@ -388,12 +396,17 @@ applySearch();
             placeholder="Notas…"
             value="${esc(this._cmtGet('pintura', op.id))}">
         </td>
+        ${showJavier ? `<td>
+          <button type="button" class="cron-javier-btn" data-opid="${esc(op.id)}" data-on="${jOn ? '1' : ''}"
+            style="${this._javierBtnStyle(jOn)}"
+            title="${jOn ? 'No sale en la impresión del cronograma. Clic para volver a incluirla.' : 'Clic para sacar esta OP de la impresión del cronograma.'}">Javier</button>
+        </td>` : ''}
       </tr>
     `;
   },
 
-  _pinturaSubTable(ops, subLabel) {
-    const rows = ops.map(op => this._pinturaRowHtml(op)).join('');
+  _pinturaSubTable(ops, subLabel, showJavier = false) {
+    const rows = ops.map(op => this._pinturaRowHtml(op, showJavier)).join('');
     return `
       ${subLabel ? `<div class="cron-sub-hdr">${esc(subLabel)}</div>` : ''}
       <table class="cron-tbl cron-tbl-wide">
@@ -407,6 +420,7 @@ applySearch();
           <th>Acabado</th>
           <th>Estado</th>
           <th>Notas</th>
+          ${showJavier ? '<th title="Activo = no sale en la impresión">Impresión</th>' : ''}
         </tr></thead>
         <tbody>${rows}</tbody>
       </table>
@@ -449,8 +463,8 @@ if (this._sub === 'empaque') return this._renderEmpaque();
         const lacaOps = ops.filter(op => this._acabadoCategory(op.acabado) === 'laca');
         const alpiOps = ops.filter(op => this._acabadoCategory(op.acabado) === 'alpi');
         bodyHtml = [
-          lacaOps.length ? this._pinturaSubTable(lacaOps, `Laca (${lacaOps.length})`) : '',
-          alpiOps.length ? this._pinturaSubTable(alpiOps, `ALPI / Chapilla (${alpiOps.length})`) : '',
+          lacaOps.length ? this._pinturaSubTable(lacaOps, `Laca (${lacaOps.length})`, true) : '',
+          alpiOps.length ? this._pinturaSubTable(alpiOps, `ALPI / Chapilla (${alpiOps.length})`, true) : '',
         ].join('');
       } else {
         bodyHtml = this._pinturaSubTable(ops, null);
@@ -591,8 +605,9 @@ if (this._sub === 'empaque') return this._renderEmpaque();
         return a.salidaFabrica - b.salidaFabrica;
       });
       if (normStr(painter) === 'javier') {
-        const lacaOps = ops.filter(op => this._acabadoCategory(op.acabado) === 'laca');
-        const alpiOps = ops.filter(op => this._acabadoCategory(op.acabado) === 'alpi');
+        const printable = ops.filter(op => !this._cmtGet('javier', op.id));   // las marcadas con el botón "Javier" no se imprimen
+        const lacaOps = printable.filter(op => this._acabadoCategory(op.acabado) === 'laca');
+        const alpiOps = printable.filter(op => this._acabadoCategory(op.acabado) === 'alpi');
         if (lacaOps.length) printSections.push({ title: `${painter} — Laca`, ops: lacaOps });
         if (alpiOps.length) printSections.push({ title: `${painter} — ALPI / Chapilla`, ops: alpiOps });
       } else {
@@ -920,6 +935,20 @@ _urgencyCounts(ops) {
         const { opid } = inp.dataset;
         if (!opid) return;
         this._cmtSet('pintura', opid, inp.value);
+      });
+    });
+
+    root.querySelectorAll('.cron-javier-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const { opid } = btn.dataset;
+        if (!opid) return;
+        const on = !btn.dataset.on;
+        this._cmtSet('javier', opid, on ? '1' : '');
+        btn.dataset.on = on ? '1' : '';
+        btn.setAttribute('style', this._javierBtnStyle(on));
+        btn.title = on ? 'No sale en la impresión del cronograma. Clic para volver a incluirla.' : 'Clic para sacar esta OP de la impresión del cronograma.';
+        const tr = btn.closest('tr');
+        if (tr) tr.style.opacity = on ? '.55' : '';
       });
     });
 
