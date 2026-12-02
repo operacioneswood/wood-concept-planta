@@ -31,7 +31,7 @@ const Cronograma = {
   // ── Comentarios compartidos (Supabase: cron_comentarios) ──────────────
   // Se guardan en la base de datos para que todos los equipos los vean. Si la
   // tabla no responde, se usa localStorage como respaldo (solo en ese equipo).
-  _LS:    { fabrica: 'wp_cron_comment_', pintura: 'wp_cron_pintura_comment_', empaque: 'wp_cron_empaque_comment_', javier: 'wp_cron_javier_' },   // javier = '1' → la OP no sale en la impresión del cronograma de pintura
+  _LS:    { fabrica: 'wp_cron_comment_', pintura: 'wp_cron_pintura_comment_', empaque: 'wp_cron_empaque_comment_', javier: 'wp_cron_javier_', instalacion: 'wp_cron_inst_' },   // javier = '1' → la OP no sale en la impresión del cronograma de pintura
   _cmt:   {},      // 'tipo|opId' → texto
   _cmtOk: false,   // true cuando la tabla compartida está disponible
   _cmtT:  {},      // temporizadores de guardado pendientes
@@ -139,6 +139,12 @@ ${this._sub === 'fabrica' ? this._renderFabrica() : this._renderPintura()}
     if (printBtn) printBtn.addEventListener('click', () => this._printPintura());
     this._bindEdits(wrap);
     if (this._sub === 'fabrica' && this._fabView === 'calendario') this._mountCalendario(wrap);
+    if (this._sub === 'fabrica' && this._fabView === 'orden' && typeof RevisionOrden !== 'undefined') RevisionOrden.render(wrap.querySelector('#cron-orden'), {
+      ops: this._ops, priority: App.buildPriorities(this._dbData), onChange: () => this._draw(),
+      // Marca "🏗 En instalación" por proyecto (op_id = 'proj:' + nombre del proyecto).
+      esUrgente:  p => !!(this._cmtGet('instalacion', 'proj:' + p) || localStorage.getItem(this._LS.instalacion + 'proj:' + p)),
+      setUrgente: (p, on) => { this._cmtSet('instalacion', 'proj:' + p, on ? '1' : ''); if (!on) localStorage.removeItem(this._LS.instalacion + 'proj:' + p); },
+    });
 const prtEmp = wrap.querySelector('#btn-print-empaque');
 if (prtEmp) prtEmp.addEventListener('click', () => this._printEmpaque());
 wrap.querySelectorAll('.cron-empaque-comment-inp').forEach(inp => inp.addEventListener('input', () => this._cmtSet('empaque', inp.dataset.opid, inp.value)));
@@ -165,12 +171,14 @@ applySearch();
         <button class="cron-view-btn ${this._fabView === 'proyecto' ? 'active' : ''}" data-view="proyecto">Por proyecto</button>
         <button class="cron-view-btn ${this._fabView === 'urgencia' ? 'active' : ''}" data-view="urgencia">Por urgencia</button>
         <button class="cron-view-btn ${this._fabView === 'calendario' ? 'active' : ''}" data-view="calendario">📅 Calendario</button>
+        <button class="cron-view-btn ${this._fabView === 'orden' ? 'active' : ''}" data-view="orden">🔍 Revisar orden</button>
       </div>
     `;
   },
 
   _renderFabrica() {
     if (this._fabView === 'calendario') return this._fabViewToggle() + '<div id="cron-cal"></div>';
+    if (this._fabView === 'orden') return this._fabViewToggle() + '<div id="cron-orden"></div>';
     return this._fabView === 'urgencia'
       ? this._fabViewToggle() + this._renderFabricaUrgencia()
       : this._fabViewToggle() + this._renderFabricaProyecto();
