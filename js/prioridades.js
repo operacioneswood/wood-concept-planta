@@ -8,13 +8,13 @@
 //   · zona congelada: las OPs que vencen en los próximos N días (15 por
 //     defecto) no se tocan nunca; la propuesta solo mueve las que están
 //     más lejos;
-//   · cada proyecto tiene un peso fijo según su lugar en el Tablero
-//     (#1 → 3, #2 → 2, el resto → 1), así el peso no cambia cuando otros
-//     proyectos mandan o terminan OPs;
-//   · la k-ésima OP movible de un proyecto tiene turno = k ÷ peso (dentro
-//     del proyecto se respeta el orden actual de sus fechas) y todas forman
-//     una sola fila ordenada por turno (empate: mejor lugar en el Tablero);
-//   · los proyectos marcados "🏗 En instalación" van al frente de la fila.
+//   · todo sale del orden del Tablero, sin pesos que ajustar: la k-ésima
+//     OP movible del proyecto #p tiene turno = k × p (dentro del proyecto se
+//     respeta el orden actual de sus fechas). Así el #1 saca una OP en cada
+//     turno, el #2 una cada 2 turnos, el #3 una cada 3, etc. Todas forman una
+//     sola fila ordenada por turno (empate: mejor lugar en el Tablero). Es lo
+//     mismo que un peso de 1/p, fijo: no cambia cuando otros proyectos
+//     mandan o terminan OPs. Proyectos fuera del Tablero van como el último.
 //
 // La "fecha propuesta" reparte las MISMAS fechas que ya tienen las OPs
 // movibles, en el orden de la fila: no se inventa capacidad, solo se cambia
@@ -22,8 +22,7 @@
 //
 // Solo escribe en ClickUp cuando el usuario marca cambios (uno por uno o
 // todos), revisa el resumen y confirma. El último lote aplicado se guarda en
-// este navegador para poder deshacerlo. (La marca de instalación la guarda
-// el Cronograma con sus comentarios compartidos.)
+// este navegador para poder deshacerlo.
 // ──
 
 const RevisionOrden = {
@@ -52,9 +51,8 @@ const RevisionOrden = {
   _cfg() {
     let c = {};
     try { c = JSON.parse(localStorage.getItem(this._LS) || '{}') || {}; } catch (e) {}
-    const pos = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
     const ent = (v, d) => (v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.round(Number(v)) : d);
-    return { p1: pos(c.p1, 3), p2: pos(c.p2, 2), resto: pos(c.resto, 1), tol: ent(c.tol, 3), congelar: ent(c.congelar, 15) };
+    return { tol: ent(c.tol, 3), congelar: ent(c.congelar, 15) };
   },
   _saveCfg(c) {
     try { localStorage.setItem(this._LS, JSON.stringify(c)); } catch (e) {}
@@ -83,7 +81,7 @@ const RevisionOrden = {
   },
 
   // ── Cálculo ──
-  analizar(ops, priority, cfg, esUrgente = () => false) {
+  analizar(ops, priority, cfg) {
     const hoy    = this._dia(new Date());
     const limite = new Date(hoy); limite.setDate(limite.getDate() + cfg.congelar);
 
@@ -96,27 +94,26 @@ const RevisionOrden = {
       .sort((a, b) => a.salidaFabrica - b.salidaFabrica);
     const movibles   = conFecha.filter(o => this._dia(o.salidaFabrica) > limite);
 
-    // Peso fijo por lugar en el Tablero; en instalación primero.
-    const idx = p => { const i = (priority || []).indexOf(p); return i === -1 ? Infinity : i; };
+    // Todo sale del lugar en el Tablero: el proyecto #p saca una OP cada p turnos (peso 1/p).
+    const fuera = (priority || []).length + 1;   // fuera del Tablero: después del último
+    const lugar = p => { const i = (priority || []).indexOf(p); return i === -1 ? fuera : i + 1; };
     const nombre = op => op.project || 'Sin proyecto';
-    const proyectos = [...new Set(conFecha.map(nombre))].sort((a, b) =>
-      ((esUrgente(b) ? 1 : 0) - (esUrgente(a) ? 1 : 0)) || (idx(a) - idx(b)) || a.localeCompare(b));
+    const proyectos = [...new Set(conFecha.map(nombre))].sort((a, b) => (lugar(a) - lugar(b)) || a.localeCompare(b));
     const info = new Map();
     proyectos.forEach((p, r) => {
-      const i = idx(p);
-      const peso = i === 0 ? cfg.p1 : i === 1 ? cfg.p2 : cfg.resto;
-      info.set(p, { rango: r, enTablero: i !== Infinity, peso, urgente: !!esUrgente(p), tablero: i !== Infinity ? i + 1 : null });
+      const n = lugar(p);
+      info.set(p, { rango: r, enTablero: n !== fuera, lugar: n, peso: 1 / n, tablero: n !== fuera ? n : null });
     });
 
-    // Fila de las movibles: turno = k / peso, respetando el orden actual dentro del proyecto.
+    // Fila de las movibles: turno = k × lugar, respetando el orden actual dentro del proyecto.
     const fila = [];
     for (const p of proyectos) {
-      const { peso, rango, urgente } = info.get(p);
+      const { peso, rango, lugar: n } = info.get(p);
       movibles.filter(o => nombre(o) === p)
         .sort((a, b) => (a.salidaFabrica - b.salidaFabrica) || String(a.noOp || '').localeCompare(String(b.noOp || ''), undefined, { numeric: true }))
-        .forEach((op, k) => fila.push({ op, proyecto: p, rango, peso, urgente, turno: (k + 1) / peso }));
+        .forEach((op, k) => fila.push({ op, proyecto: p, rango, peso, turno: (k + 1) * n }));
     }
-    fila.sort((a, b) => ((b.urgente ? 1 : 0) - (a.urgente ? 1 : 0)) || (a.turno - b.turno) || (a.rango - b.rango) || (a.op.salidaFabrica - b.op.salidaFabrica));
+    fila.sort((a, b) => (a.turno - b.turno) || (a.rango - b.rango) || (a.op.salidaFabrica - b.op.salidaFabrica));
 
     // Fecha propuesta = las mismas fechas de las movibles, repartidas en el orden de la fila.
     const slots = movibles.map(o => this._dia(o.salidaFabrica)).sort((a, b) => a - b);
@@ -162,16 +159,14 @@ const RevisionOrden = {
   },
 
   // ── Vista ──
-  //   esUrgente(proyecto) → true si está marcado "En instalación"
-  //   setUrgente(proyecto, on) → guarda la marca (lo hace el Cronograma)
   render(root, opts) {
     if (!root) return;
-    const { ops, priority, onChange, esUrgente = () => false, setUrgente } = opts;
+    const { ops, priority, onChange } = opts;
     const cfg = this._cfg();
-    const r   = this.analizar(ops, priority, cfg, esUrgente);
+    const r   = this.analizar(ops, priority, cfg);
     const e   = s => this._esc(s);
-    const inst = p => r.info.get(p)?.urgente ? '<span title="En instalación: sus OPs van al frente">🏗 </span>' : '';
-    const prio = p => { const x = r.info.get(p); return `${x?.enTablero ? `#${x.tablero}` : '<span class="cron-faint" title="No está en el Tablero">—</span>'} <span class="cron-faint">(peso ${x?.peso})</span>`; };
+    const inst = () => '';
+    const prio = p => { const x = r.info.get(p); return x?.enTablero ? `#${x.tablero}` : '<span class="cron-faint" title="No está en el Tablero: va después del último">fuera del Tablero</span>'; };
     const opNum = op => op.noOp ? `<span class="cron-op-num">${e(op.noOp)}</span>` : '<span class="cron-faint">—</span>';
 
     const card = (num, label) =>
@@ -248,7 +243,7 @@ const RevisionOrden = {
       const txt = f.desv === 0 ? 'sin cambio' : (f.desv > 0 ? `+${f.desv} d` : `${f.desv} d`);
       const cls = f.desv === 0 ? 'cron-green' : !grande ? 'cron-amber' : 'cron-red';
       const tip = f.desv > 0 ? 'La propuesta la atrasa' : f.desv < 0 ? 'La propuesta la adelanta' : 'Ya está en su lugar';
-      return `<tr${f.urgente ? ' style="background:#fff7e6"' : ''}>
+      return `<tr>
         <td>${f.desv !== 0 ? `<input type="checkbox" class="ro-sel" data-id="${e(f.op.id)}" ${this._sel.has(f.op.id) ? 'checked' : ''} ${this._confirm ? 'disabled' : ''} title="Marcar para aplicar">` : ''}</td>
         <td class="cron-faint">${f.pos}</td>
         <td class="cron-proyecto">${inst(f.proyecto)}${e(this._corto(f.proyecto))}</td>
@@ -262,43 +257,29 @@ const RevisionOrden = {
       </tr>`;
     }).join('');
 
-    const capacidad = r.capacidad.map(x => `<tr${x.urgente ? ' style="background:#fff7e6"' : ''}>
-        <td class="cron-proyecto">${inst(x.proyecto)}${e(this._corto(x.proyecto))}</td>
+    const capacidad = r.capacidad.map(x => `<tr>
+        <td class="cron-proyecto">${e(this._corto(x.proyecto))}</td>
         <td>${prio(x.proyecto)}</td>
         <td>${x.n}${x.fijas ? ` <span class="cron-faint">(🔒 ${x.fijas})</span>` : ''}</td>
-        <td>${x.urgente ? '<span class="cron-faint" title="En instalación: va antes que todos">al frente</span>' : x.pct === null ? '<span class="cron-faint">todo congelado</span>' : `${x.pct}%`}</td>
+        <td>${x.pct === null ? '<span class="cron-faint">todo congelado</span>' : `${x.pct}%`}</td>
         <td class="cron-fecha-lbl">${this._fmt(x.ultimaHoy)}</td>
         <td class="cron-fecha-lbl"><strong>${this._fmt(x.ultimaProp)}</strong></td>
       </tr>`).join('');
 
-    const chips = r.proyectos.map(p => {
-      const on = !!r.info.get(p)?.urgente;
-      return `<button type="button" class="ro-inst" data-proj="${e(p)}" title="${e(p)}" ${setUrgente ? '' : 'disabled'}
-        style="padding:4px 10px;border-radius:14px;font-size:12px;font-weight:600;cursor:pointer;border:1px solid ${on ? '#d68910' : 'var(--border,#ddd)'};background:${on ? '#fdebd0' : '#fff'};color:${on ? '#7e5109' : 'var(--text,#333)'}">${on ? '🏗 ' : ''}${e(this._corto(p))}</button>`;
-    }).join('');
-
-    const entero = k => k === 'tol' || k === 'congelar';
-    const inp = (k, v, w = 52) => `<input type="number" min="${entero(k) ? 0 : 0.5}" step="${entero(k) ? 1 : 0.5}" data-rk="${k}" value="${v}" style="width:${w}px;padding:4px 6px;border:1px solid var(--border,#ddd);border-radius:6px">`;
+    const inp = (k, v, w = 52) => `<input type="number" min="0" step="1" data-rk="${k}" value="${v}" style="width:${w}px;padding:4px 6px;border:1px solid var(--border,#ddd);border-radius:6px">`;
     const movibles = r.fila.length;
 
     root.innerHTML = `
       <div style="margin:12px 0 6px;font-size:13px;color:var(--text-muted,#666);line-height:1.5">
-        Revisa la <strong>cola</strong> (OPs en "enviado a fábrica") contra el orden del <strong>Tablero</strong>, intercalando los proyectos por peso.
+        Revisa la <strong>cola</strong> (OPs en "enviado a fábrica") contra el orden del <strong>Tablero</strong>. No hay pesos que ajustar: el proyecto #1 saca una OP en cada turno, el #2 una cada 2 turnos, el #3 una cada 3, y así. Los de arriba salen más seguido, pero ninguno se queda esperando del todo.
         🔒 Lo que vence en los próximos <strong>${cfg.congelar} días</strong> (hasta el ${this._fmt(r.limite)}) queda congelado y no se mueve.
         Para el resto, la <strong>fecha propuesta</strong> reparte las mismas fechas que ya existen en el orden de prioridad: no se inventa capacidad, solo cambia qué OP ocupa cada fecha.
         Lo que ya está en producción no se toca. Nada cambia en ClickUp hasta que marques cambios en la tabla de abajo y confirmes.
       </div>
       <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin:8px 0 12px;font-size:13px">
         <span>Zona congelada ${inp('congelar', cfg.congelar)} días</span>
-        <span>Peso proyecto #1 ${inp('p1', cfg.p1)}</span>
-        <span>#2 ${inp('p2', cfg.p2)}</span>
-        <span>Resto ${inp('resto', cfg.resto)}</span>
         <span>Marcar en rojo si se mueve más de ${inp('tol', cfg.tol)} días</span>
       </div>
-      ${chips ? `<div style="margin:0 0 14px">
-        <div style="font-size:12px;color:var(--text-muted,#666);margin-bottom:6px"><strong>🏗 En instalación:</strong> toca los proyectos que ya están instalando. Sus OPs movibles pasan al frente de la fila (antes que el resto, sin importar su lugar en el Tablero).</div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">${chips}</div>
-      </div>` : ''}
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
         ${card(`${r.cambios} <span style="font-size:14px;font-weight:600;color:var(--text-muted,#777)">de ${movibles}</span>`, 'Fechas que cambiarían con la propuesta (las demás se quedan igual)')}
         ${card(`<span style="${tone}">${r.cumplimiento}%</span>`, `Orden actual correcto (${r.inversiones} inversiones en ${r.pares} pares)`)}
@@ -310,7 +291,7 @@ const RevisionOrden = {
       <div class="cron-block">
         <div class="cron-block-hdr">
           <span class="cron-hdr-name">Capacidad por proyecto</span>
-          <span class="cron-hdr-meta"><span class="cron-hdr-count">Cambia un peso y mira cómo se mueve la última OP de cada proyecto</span></span>
+          <span class="cron-hdr-meta"><span class="cron-hdr-count">Cuándo saldría la última OP de cada proyecto, hoy y con la propuesta</span></span>
         </div>
         <table class="cron-tbl">
           <thead><tr><th>Proyecto</th><th>Prioridad</th><th>OPs en cola</th><th>% de los días</th><th>Última OP hoy</th><th>Última OP con la propuesta</th></tr></thead>
@@ -371,12 +352,6 @@ const RevisionOrden = {
       const c = this._cfg();
       c[i.dataset.rk] = Number(i.value);
       this._saveCfg(c);
-      if (onChange) onChange(); else this.render(root, opts);
-    }));
-    root.querySelectorAll('.ro-inst').forEach(b => b.addEventListener('click', () => {
-      if (!setUrgente) return;
-      const p = b.dataset.proj;
-      setUrgente(p, !esUrgente(p));
       if (onChange) onChange(); else this.render(root, opts);
     }));
   },
