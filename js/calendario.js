@@ -12,8 +12,12 @@
 //     legend: [{ color, label }],   // opcional
 //     note:   'texto bajo el mes',  // opcional (p. ej. "3 OPs sin fecha")
 //     query:  'texto de búsqueda',  // opcional, filtra los ítems
+//     printTitle: 'Fábrica · Fecha límite',  // opcional, encabezado al imprimir
 //   });
 //   Calendario.filter(contenedor, 'texto')   // filtra sin volver a dibujar
+//
+// El botón "🖨 Imprimir" deja elegir de qué mes a qué mes (por defecto el que
+// se está viendo) e imprime un mes por hoja, con todos los ítems de cada día.
 // ─────────────────────────────────────────────────────────────
 
 const Calendario = {
@@ -68,6 +72,11 @@ const Calendario = {
 .cal-more:hover{text-decoration:underline}
 .cal-note{font-size:12px;color:var(--text-muted,#777);margin-top:8px}
 .cal-hidden{display:none!important}
+.cal-print{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--divider,#f7f5f2);border:1px solid var(--border,#e5e2dc);border-radius:10px;padding:8px 12px;margin:0 0 10px;font-size:13px}
+.cal-print select{padding:4px 6px;border:1px solid var(--border,#ddd);border-radius:6px;font-size:13px;background:#fff}
+.cal-btn-dark{background:#222;color:#fff;border-color:#222}
+.cal-btn-dark:hover{background:#000}
+@media print{.cal-print,.cal-print-btn{display:none!important}}
 @media (max-width:700px){.cal-cell{min-height:80px}.cal-ev .cal-sub{display:none}.cal-title{font-size:16px;min-width:0}}
 `;
     document.head.appendChild(s);
@@ -79,21 +88,10 @@ const Calendario = {
     const key = opts.key || 'default';
     const now = new Date();
     const st  = this._state[key] || (this._state[key] = { y: now.getFullYear(), m: now.getMonth(), open: new Set() });
+    st.query = opts.query || '';
+    st._root = root;
 
-    // Cada evento se reparte en los días que cubre (de inicio a fin, inclusive).
-    const byDay = new Map();
-    const events = (opts.events || []).filter(e => e && e.start);
-    for (const ev of events) {
-      const a = this._day(ev.start);
-      let b = ev.end ? this._day(ev.end) : a;
-      if (b < a) b = a;
-      const multi = b > a;
-      for (let d = new Date(a), i = 0; d <= b && i < 400; d.setDate(d.getDate() + 1), i++) {
-        const k = this._key(d);
-        if (!byDay.has(k)) byDay.set(k, []);
-        byDay.get(k).push({ ev, first: i === 0, multi, sort: a.getTime() });
-      }
-    }
+    const byDay = this._byDay(opts.events);
 
     const first  = new Date(st.y, st.m, 1, 12);
     const offset = (first.getDay() + 6) % 7;                 // lunes = 0
@@ -129,6 +127,25 @@ const Calendario = {
     }
 
     const legend = (opts.legend || []).map(l => `<span><i style="background:${l.color}"></i>${this._esc(l.label)}</span>`).join('');
+
+    // Panel de impresión: de qué mes a qué mes (por defecto, el que se está viendo).
+    let printPanel = '';
+    if (st.print) {
+      const meses = this._mesesDisponibles(opts.events, st);
+      const opt = sel => meses.map(([y, m]) => `<option value="${y}-${m}" ${y === sel[0] && m === sel[1] ? 'selected' : ''}>${this._MONTHS[m]} ${y}</option>`).join('');
+      printPanel = `
+        <div class="cal-print">
+          <strong>🖨 Imprimir</strong>
+          <span>desde</span><select data-pr="desde">${opt(st.print.desde)}</select>
+          <span>hasta</span><select data-pr="hasta">${opt(st.print.hasta)}</select>
+          <span style="color:var(--text-muted,#777);font-size:12px">Un mes por hoja, con todos los ítems${st.query ? ' (solo los que coinciden con la búsqueda)' : ''}.</span>
+          <span style="margin-left:auto;display:flex;gap:6px">
+            <button type="button" class="cal-btn cal-btn-dark" data-pr="ok">Imprimir</button>
+            <button type="button" class="cal-btn" data-pr="cancel">Cancelar</button>
+          </span>
+        </div>`;
+    }
+
     root.innerHTML = `
       <div class="cal-wrap">
         <div class="cal-top">
@@ -137,8 +154,10 @@ const Calendario = {
           <button type="button" class="cal-btn" data-nav="1" title="Mes siguiente">›</button>
           <span class="cal-title">${this._MONTHS[st.m]} ${st.y}</span>
           <span class="cal-count">${monthCount} ítem${monthCount !== 1 ? 's' : ''} este mes</span>
+          <button type="button" class="cal-btn cal-print-btn" data-pr="open" title="Imprimir este mes u otros">🖨 Imprimir</button>
           ${legend ? `<span class="cal-legend">${legend}</span>` : ''}
         </div>
+        ${printPanel}
         <div class="cal-grid">
           ${this._DOW.map(d => `<div class="cal-dow">${d}</div>`).join('')}
           ${cells.join('')}
@@ -159,12 +178,132 @@ const Calendario = {
       if (st.open.has(k)) st.open.delete(k); else st.open.add(k);
       this.render(root, opts);
     }));
+    root.querySelectorAll('[data-pr]').forEach(b => {
+      if (b.tagName === 'SELECT') {
+        b.addEventListener('change', () => { st.print[b.dataset.pr] = b.value.split('-').map(Number); });
+        return;
+      }
+      b.addEventListener('click', () => {
+        const a = b.dataset.pr;
+        if (a === 'open') { st.print = st.print ? null : { desde: [st.y, st.m], hasta: [st.y, st.m] }; this.render(root, opts); }
+        else if (a === 'cancel') { st.print = null; this.render(root, opts); }
+        else if (a === 'ok') {
+          let { desde, hasta } = st.print;
+          if (desde[0] * 12 + desde[1] > hasta[0] * 12 + hasta[1]) [desde, hasta] = [hasta, desde];
+          this._imprimir(opts, desde, hasta, st.query);
+          st.print = null; this.render(root, opts);
+        }
+      });
+    });
     if (opts.query) this.filter(root, opts.query);
+  },
+
+  // Cada evento se reparte en los días que cubre (de inicio a fin, inclusive).
+  _byDay(evs) {
+    const byDay = new Map();
+    for (const ev of (evs || []).filter(e => e && e.start)) {
+      const a = this._day(ev.start);
+      let b = ev.end ? this._day(ev.end) : a;
+      if (b < a) b = a;
+      const multi = b > a;
+      for (let d = new Date(a), i = 0; d <= b && i < 400; d.setDate(d.getDate() + 1), i++) {
+        const k = this._key(d);
+        if (!byDay.has(k)) byDay.set(k, []);
+        byDay.get(k).push({ ev, first: i === 0, multi, sort: a.getTime() });
+      }
+    }
+    return byDay;
+  },
+
+  // Meses que se pueden imprimir: del primer al último mes con ítems (y siempre el que se está viendo).
+  _mesesDisponibles(evs, st) {
+    const idx = [st.y * 12 + st.m];
+    for (const ev of (evs || [])) {
+      if (!ev || !ev.start) continue;
+      for (const d of [ev.start, ev.end].filter(Boolean)) { const x = new Date(d); idx.push(x.getFullYear() * 12 + x.getMonth()); }
+    }
+    const lo = Math.min(...idx), hi = Math.min(Math.max(...idx), lo + 36);
+    const out = [];
+    for (let i = lo; i <= hi; i++) out.push([Math.floor(i / 12), i % 12]);
+    return out;
+  },
+
+  // Imprime de un mes a otro: una hoja horizontal por mes, con todos los ítems de cada día.
+  _imprimir(opts, desde, hasta, query) {
+    const q = this._norm(query || '').trim();
+    const evs = (opts.events || []).filter(ev => ev && ev.start && (!q || this._norm(`${ev.tag || ''} ${ev.title} ${ev.sub || ''} ${ev.search || ''}`).includes(q)));
+    const byDay = this._byDay(evs);
+    const e = s => this._esc(s);
+    const hoy = new Date();
+    const impreso = `${hoy.getDate()} ${this._MONTHS[hoy.getMonth()].toLowerCase()} ${hoy.getFullYear()}`;
+    const legend = (opts.legend || []).map(l => `<span><i style="background:${l.color}"></i>${e(l.label)}</span>`).join('');
+    const titulo = opts.printTitle || 'Calendario';
+
+    const hojas = [];
+    for (let i = desde[0] * 12 + desde[1]; i <= hasta[0] * 12 + hasta[1]; i++) {
+      const y = Math.floor(i / 12), m = i % 12;
+      const first = new Date(y, m, 1, 12);
+      const offset = (first.getDay() + 6) % 7;
+      const start = new Date(y, m, 1 - offset, 12);
+      const last = new Date(y, m + 1, 0, 12);
+      const weeks = Math.ceil((offset + last.getDate()) / 7);
+      let n = 0;
+      const seen = new Set();
+      const cells = [];
+      for (let c = 0; c < weeks * 7; c++) {
+        const d = new Date(start); d.setDate(start.getDate() + c);
+        const inMonth = d.getMonth() === m;
+        const items = inMonth ? (byDay.get(this._key(d)) || []).slice().sort((x, z) => (x.sort - z.sort) || String(x.ev.title).localeCompare(String(z.ev.title))) : [];
+        for (const it of items) if (!seen.has(it.ev)) { seen.add(it.ev); n++; }
+        const isMon = (c % 7) === 0;
+        const chips = items.map(it => {
+          const ev = it.ev, cont = it.multi && !it.first && !isMon, color = ev.color || '#888';
+          return `<div class="ev" style="border-left-color:${color};background:${color}22">${ev.tag && !cont ? `<span class="tg">${e(ev.tag)}</span>` : ''}<b>${cont ? '↳ ' : ''}${e(ev.title)}</b>${ev.sub && !cont ? `<span class="sb">${e(ev.sub)}</span>` : ''}</div>`;
+        }).join('');
+        cells.push(`<div class="c${inMonth ? '' : ' out'}"><span class="n">${inMonth ? d.getDate() : ''}</span>${chips}</div>`);
+      }
+      hojas.push(`<section class="hoja">
+        <div class="hd"><h1>${e(titulo)} · ${this._MONTHS[m]} ${y}</h1><span class="mt">${n} ítem${n !== 1 ? 's' : ''}${q ? ` · búsqueda: "${e(query)}"` : ''} · impreso el ${impreso}</span></div>
+        ${legend ? `<div class="lg">${legend}</div>` : ''}
+        <div class="g">${this._DOW.map(d => `<div class="dw">${d}</div>`).join('')}${cells.join('')}</div>
+      </section>`);
+    }
+
+    const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>${e(titulo)}</title><style>
+@page{size:letter landscape;margin:9mm}
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{font-family:"Segoe UI",Arial,sans-serif;color:#222;margin:0}
+.hoja{break-after:page}.hoja:last-child{break-after:auto}
+.hd{display:flex;align-items:baseline;gap:12px;margin-bottom:4px}
+h1{font-size:16pt;margin:0}.mt{font-size:8.5pt;color:#666}
+.lg{display:flex;gap:12px;font-size:8pt;color:#555;margin-bottom:5px}.lg span{display:inline-flex;align-items:center;gap:4px}.lg i{width:9px;height:9px;border-radius:2px;display:inline-block}
+.g{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-top:1px solid #bbb;border-left:1px solid #bbb}
+.dw{font-size:7.5pt;font-weight:700;text-transform:uppercase;color:#555;background:#f1efeb;padding:3px 5px;border-right:1px solid #bbb;border-bottom:1px solid #bbb}
+.c{min-height:24mm;padding:2px 3px 3px;border-right:1px solid #bbb;border-bottom:1px solid #bbb;display:flex;flex-direction:column;gap:2px;min-width:0;break-inside:avoid}
+.c.out{background:#f6f5f2}
+.n{font-size:8pt;font-weight:700}
+.ev{font-size:7pt;line-height:1.2;padding:1px 4px;border-left:3px solid;border-radius:3px;overflow:hidden}
+.ev b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ev .tg{display:block;font-size:6pt;font-weight:700;text-transform:uppercase;letter-spacing:.03em;opacity:.7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ev .sb{display:block;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style></head><body>${hojas.join('')}</body></html>`;
+
+    const f = document.createElement('iframe');
+    f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
+    document.body.appendChild(f);
+    const d = f.contentWindow.document;
+    d.open(); d.write(html); d.close();
+    const quitar = () => { try { f.remove(); } catch (err) {} };
+    f.contentWindow.onafterprint = quitar;
+    setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (err) { quitar(); } }, 250);
+    setTimeout(quitar, 180000);
   },
 
   // Oculta los ítems que no coinciden con la búsqueda (sin volver a dibujar).
   filter(root, query) {
     if (!root) return;
+    const st = Object.values(this._state).find(s => s._root === root);
+    if (st) st.query = query || '';
     const q = this._norm(query).trim();
     root.querySelectorAll('.cal-ev').forEach(chip => {
       const over = chip.classList.contains('cal-over');
