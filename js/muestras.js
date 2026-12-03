@@ -16,8 +16,8 @@ const Muestras = {
   _root:     null,
   _f:        { q: '', tipo: '', ver: 'abiertos' },
 
-  // Enlace del formulario oficial de muestras. Mientras esté vacío no se muestra el botón "Nueva muestra".
-  _FORM_URL: '',
+  // Enlace del formulario oficial de muestras (botón "Nueva muestra").
+  _FORM_URL: 'https://docs.google.com/forms/d/e/1FAIpQLSfbWSzeVwirqhwOK4DVs_Ri_btKQhN64lhl1qIySE1kisjzBA/viewform',
 
   // ── Datos ────────────────────────────────────────────────────
   openCount() { return this._rows.filter(r => r.estado !== 'terminado').length; },
