@@ -20,12 +20,19 @@
 // movibles, en el orden de la fila: no se inventa capacidad, solo se cambia
 // quién ocupa cada fecha. Lo que ya está en producción no se toca.
 //
-// No escribe nada en ClickUp. (La marca de instalación la guarda el
-// Cronograma con sus comentarios compartidos.)
+// Solo escribe en ClickUp cuando el usuario marca cambios (uno por uno o
+// todos), revisa el resumen y confirma. El último lote aplicado se guarda en
+// este navegador para poder deshacerlo. (La marca de instalación la guarda
+// el Cronograma con sus comentarios compartidos.)
 // ──
 
 const RevisionOrden = {
   _LS: 'wp_revision_orden_cfg',
+  _LS_ULTIMO: 'wp_revision_orden_ultimo',
+  _sel: new Set(),      // ids de OPs marcadas para aplicar
+  _confirm: null,       // 'aplicar' | 'deshacer' | null
+  _ocupado: false,
+  _msg: null,
   _COLA: 'enviado a fabrica',                                  // la cola que ordena la regla 30 + 1
   _FUERA: ['en pintura', 'empaque', 'pendiente por obra'],     // ya salieron de fábrica o no ocupan capacidad
 
@@ -51,6 +58,28 @@ const RevisionOrden = {
   },
   _saveCfg(c) {
     try { localStorage.setItem(this._LS, JSON.stringify(c)); } catch (e) {}
+  },
+  _ultimo() {
+    try { const u = JSON.parse(localStorage.getItem(this._LS_ULTIMO) || 'null'); return u && u.items && u.items.length ? u : null; } catch (e) { return null; }
+  },
+  _setUltimo(u) {
+    try { if (u && u.items.length) localStorage.setItem(this._LS_ULTIMO, JSON.stringify(u)); else localStorage.removeItem(this._LS_ULTIMO); } catch (e) {}
+  },
+  _puedeEscribir() { return typeof PlantaAPI !== 'undefined' && typeof PlantaAPI.setDueDate === 'function'; },
+
+  // Escribe en ClickUp una por una. items: [{ op, antes: Date, despues: Date }]
+  async _escribir(items) {
+    const hechos = [], errores = [];
+    for (const it of items) {
+      try {
+        await PlantaAPI.setDueDate(it.op.id, it.despues.getTime());
+        it.op.salidaFabrica = new Date(it.despues);
+        hechos.push(it);
+      } catch (err) {
+        errores.push(`${it.op.noOp || it.op.name || it.op.id}: ${err.message}`);
+      }
+    }
+    return { hechos, errores };
   },
 
   // ── Cálculo ──
@@ -152,7 +181,57 @@ const RevisionOrden = {
        </div>`;
     const tone = r.cumplimiento >= 90 ? 'color:#2e8b57' : r.cumplimiento >= 70 ? 'color:#d68910' : 'color:#c0392b';
 
+    // Selección: solo filas movibles cuya fecha cambiaría.
+    const cambiables = r.fila.filter(f => f.desv !== 0);
+    const idsCambio = new Set(cambiables.map(f => f.op.id));
+    for (const id of [...this._sel]) if (!idsCambio.has(id)) this._sel.delete(id);
+    const marcadas = cambiables.filter(f => this._sel.has(f.op.id));
+    const todas = cambiables.length > 0 && marcadas.length === cambiables.length;
+    const puede = this._puedeEscribir();
+    const ultimo = this._ultimo();
+    const dd = n => (n > 0 ? `+${n} d` : `${n} d`);
+    const nomOp = op => `${op.noOp ? `<strong>${e(op.noOp)}</strong> ` : ''}${e(op.name || '')}`;
+
+    let panel = '';
+    if (this._confirm === 'aplicar' && marcadas.length) {
+      panel = `<div style="border:1px solid #d68910;background:#fff7e6;border-radius:10px;padding:12px 14px;margin:0 0 12px;font-size:13px">
+        <div style="font-weight:700;margin-bottom:6px">Se van a cambiar ${marcadas.length} fecha${marcadas.length !== 1 ? 's' : ''} en ClickUp:</div>
+        <ul style="margin:0 0 8px 18px;padding:0;line-height:1.6">${marcadas.map(f =>
+          `<li>${e(this._corto(f.proyecto))} · ${nomOp(f.op)}: ${this._fmt(f.real)} → <strong>${this._fmt(f.ideal)}</strong> <span class="cron-faint">(${dd(f.desv)})</span></li>`).join('')}</ul>
+        ${marcadas.length < cambiables.length ? '<div class="cron-faint" style="margin-bottom:8px">Marcaste solo algunas: puede que dos OPs queden con la misma fecha.</div>' : ''}
+        <div style="display:flex;gap:8px">
+          <button type="button" class="btn-primary btn-sm ro-ok" ${this._ocupado ? 'disabled' : ''}>${this._ocupado ? 'Escribiendo…' : 'Confirmar y escribir en ClickUp'}</button>
+          <button type="button" class="btn-secondary btn-sm ro-cancel" ${this._ocupado ? 'disabled' : ''}>Cancelar</button>
+        </div>
+      </div>`;
+    } else if (this._confirm === 'deshacer' && ultimo) {
+      panel = `<div style="border:1px solid #d68910;background:#fff7e6;border-radius:10px;padding:12px 14px;margin:0 0 12px;font-size:13px">
+        <div style="font-weight:700;margin-bottom:6px">Se van a devolver ${ultimo.items.length} fecha${ultimo.items.length !== 1 ? 's' : ''} a como estaban:</div>
+        <ul style="margin:0 0 8px 18px;padding:0;line-height:1.6">${ultimo.items.map(it =>
+          `<li><strong>${e(it.noOp || it.name || '')}</strong> ${it.noOp ? e(it.name || '') : ''}: ${this._fmt(new Date(it.despues))} → <strong>${this._fmt(new Date(it.antes))}</strong></li>`).join('')}</ul>
+        <div class="cron-faint" style="margin-bottom:8px">Si alguna fecha se cambió después por otro lado, esa no se toca.</div>
+        <div style="display:flex;gap:8px">
+          <button type="button" class="btn-primary btn-sm ro-ok" ${this._ocupado ? 'disabled' : ''}>${this._ocupado ? 'Escribiendo…' : 'Confirmar y deshacer en ClickUp'}</button>
+          <button type="button" class="btn-secondary btn-sm ro-cancel" ${this._ocupado ? 'disabled' : ''}>Cancelar</button>
+        </div>
+      </div>`;
+    }
+    const m = this._msg;
+    const aviso = m ? `<div style="border:1px solid ${m.errores.length ? '#c0392b' : '#2e8b57'};background:${m.errores.length ? '#fdecea' : '#eaf7ef'};border-radius:10px;padding:10px 14px;margin:0 0 12px;font-size:13px">
+        ${m.ok ? `✔ ${m.tipo === 'deshacer' ? 'Se devolvieron' : 'Se cambiaron'} ${m.ok} fecha${m.ok !== 1 ? 's' : ''} en ClickUp.` : ''}
+        ${m.saltadas ? ` ${m.saltadas} no se tocaron porque su fecha ya había cambiado.` : ''}
+        ${m.errores.length ? `<div style="margin-top:4px;color:#c0392b">No se pudo cambiar: ${m.errores.map(e).join(' · ')}</div>` : ''}
+      </div>` : '';
+    const barra = `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 12px;font-size:13px">
+        <span><strong>${marcadas.length}</strong> de ${cambiables.length} cambios marcados</span>
+        <button type="button" class="btn-secondary btn-sm ro-todos" ${cambiables.length && !todas ? '' : 'disabled'}>Marcar todos los cambios</button>
+        <button type="button" class="btn-secondary btn-sm ro-ninguno" ${marcadas.length ? '' : 'disabled'}>Quitar marcas</button>
+        <button type="button" class="btn-primary btn-sm ro-aplicar" ${marcadas.length && puede && !this._confirm ? '' : 'disabled'} ${puede ? '' : 'title="ClickUp no está conectado"'}>Aplicar ${marcadas.length || ''} cambio${marcadas.length !== 1 ? 's' : ''} en ClickUp…</button>
+        ${ultimo ? `<button type="button" class="btn-secondary btn-sm ro-deshacer" style="margin-left:auto" ${puede && !this._confirm ? '' : 'disabled'} title="Lo aplicado desde este navegador">↩ Deshacer último cambio (${ultimo.items.length} OP${ultimo.items.length !== 1 ? 's' : ''}, ${this._fmt(new Date(ultimo.fecha))})</button>` : ''}
+      </div>`;
+
     const filasCongeladas = r.congeladas.map(op => `<tr style="background:#f4f6f8">
+        <td></td>
         <td class="cron-faint">🔒</td>
         <td class="cron-proyecto">${inst(op.project || 'Sin proyecto')}${e(this._corto(op.project))}</td>
         <td>${prio(op.project || 'Sin proyecto')}</td>
@@ -170,6 +249,7 @@ const RevisionOrden = {
       const cls = f.desv === 0 ? 'cron-green' : !grande ? 'cron-amber' : 'cron-red';
       const tip = f.desv > 0 ? 'La propuesta la atrasa' : f.desv < 0 ? 'La propuesta la adelanta' : 'Ya está en su lugar';
       return `<tr${f.urgente ? ' style="background:#fff7e6"' : ''}>
+        <td>${f.desv !== 0 ? `<input type="checkbox" class="ro-sel" data-id="${e(f.op.id)}" ${this._sel.has(f.op.id) ? 'checked' : ''} ${this._confirm ? 'disabled' : ''} title="Marcar para aplicar">` : ''}</td>
         <td class="cron-faint">${f.pos}</td>
         <td class="cron-proyecto">${inst(f.proyecto)}${e(this._corto(f.proyecto))}</td>
         <td>${prio(f.proyecto)}</td>
@@ -206,7 +286,7 @@ const RevisionOrden = {
         Revisa la <strong>cola</strong> (OPs en "enviado a fábrica") contra el orden del <strong>Tablero</strong>, intercalando los proyectos por peso.
         🔒 Lo que vence en los próximos <strong>${cfg.congelar} días</strong> (hasta el ${this._fmt(r.limite)}) queda congelado y no se mueve.
         Para el resto, la <strong>fecha propuesta</strong> reparte las mismas fechas que ya existen en el orden de prioridad: no se inventa capacidad, solo cambia qué OP ocupa cada fecha.
-        Lo que ya está en producción no se toca. Solo muestra la propuesta: no cambia nada en ClickUp.
+        Lo que ya está en producción no se toca. Nada cambia en ClickUp hasta que marques cambios en la tabla de abajo y confirmes.
       </div>
       <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin:8px 0 12px;font-size:13px">
         <span>Zona congelada ${inp('congelar', cfg.congelar)} días</span>
@@ -243,12 +323,49 @@ const RevisionOrden = {
           <span class="cron-hdr-name">Propuesta de fechas</span>
           <span class="cron-hdr-meta"><span class="cron-hdr-count">🔒 arriba las congeladas · luego la fila por prioridad</span></span>
         </div>
+        <div style="padding:10px 12px 0">${aviso}${barra}${panel}</div>
         <table class="cron-tbl cron-tbl-wide">
-          <thead><tr><th>#</th><th>Proyecto</th><th>Prioridad</th><th>No. OP</th><th>Descripción</th><th>Fecha actual</th><th>Fecha propuesta</th><th>Cambio</th><th>Se le adelantaron</th></tr></thead>
-          <tbody>${(filasCongeladas + filas) || '<tr><td colspan="9" class="cron-faint">No hay OPs con fecha límite en la cola.</td></tr>'}</tbody>
+          <thead><tr><th><input type="checkbox" class="ro-all" ${todas ? 'checked' : ''} ${cambiables.length && !this._confirm ? '' : 'disabled'} title="Marcar / quitar todos los cambios"></th><th>#</th><th>Proyecto</th><th>Prioridad</th><th>No. OP</th><th>Descripción</th><th>Fecha actual</th><th>Fecha propuesta</th><th>Cambio</th><th>Se le adelantaron</th></tr></thead>
+          <tbody>${(filasCongeladas + filas) || '<tr><td colspan="10" class="cron-faint">No hay OPs con fecha límite en la cola.</td></tr>'}</tbody>
         </table>
       </div>
     `;
+
+    const otraVez = () => (onChange ? onChange() : this.render(root, opts));
+    const on = (sel, fn) => root.querySelectorAll(sel).forEach(el => el.addEventListener(el.type === 'checkbox' ? 'change' : 'click', () => fn(el)));
+    on('.ro-sel', el => { this._msg = null; el.checked ? this._sel.add(el.dataset.id) : this._sel.delete(el.dataset.id); otraVez(); });
+    on('.ro-all', el => { this._msg = null; if (el.checked) cambiables.forEach(f => this._sel.add(f.op.id)); else this._sel.clear(); otraVez(); });
+    on('.ro-todos', () => { this._msg = null; cambiables.forEach(f => this._sel.add(f.op.id)); otraVez(); });
+    on('.ro-ninguno', () => { this._msg = null; this._sel.clear(); otraVez(); });
+    on('.ro-aplicar', () => { this._msg = null; this._confirm = 'aplicar'; otraVez(); });
+    on('.ro-deshacer', () => { this._msg = null; this._confirm = 'deshacer'; otraVez(); });
+    on('.ro-cancel', () => { this._confirm = null; otraVez(); });
+    on('.ro-ok', async () => {
+      if (this._ocupado || !puede) return;
+      const tipo = this._confirm;
+      let items = [], saltadas = 0;
+      if (tipo === 'aplicar') {
+        items = marcadas.map(f => ({ op: f.op, antes: f.real, despues: f.ideal }));
+      } else if (tipo === 'deshacer' && ultimo) {
+        for (const it of ultimo.items) {
+          const op = (ops || []).find(o => o.id === it.id);
+          if (!op || !op.salidaFabrica || this._dia(op.salidaFabrica).getTime() !== it.despues) { saltadas++; continue; }
+          items.push({ op, antes: new Date(it.despues), despues: new Date(it.antes) });
+        }
+      } else return;
+      this._ocupado = true; otraVez();
+      const { hechos, errores } = await this._escribir(items);
+      if (tipo === 'aplicar') {
+        if (hechos.length) this._setUltimo({ fecha: Date.now(), items: hechos.map(h => ({ id: h.op.id, noOp: h.op.noOp || '', name: h.op.name || '', antes: h.antes.getTime(), despues: h.despues.getTime() })) });
+      } else {
+        const hechosIds = new Set(hechos.map(h => h.op.id));
+        const quedan = ultimo.items.filter(it => errores.length && !hechosIds.has(it.id) && (ops || []).some(o => o.id === it.id && o.salidaFabrica && this._dia(o.salidaFabrica).getTime() === it.despues));
+        this._setUltimo(quedan.length ? { ...ultimo, items: quedan } : null);
+      }
+      this._ocupado = false; this._confirm = null; this._sel.clear();
+      this._msg = { tipo, ok: hechos.length, errores, saltadas };
+      otraVez();
+    });
 
     root.querySelectorAll('input[data-rk]').forEach(i => i.addEventListener('change', () => {
       const c = this._cfg();
