@@ -2,10 +2,13 @@
 // js/prioridades.js — 🔍 Revisar orden (solo lectura)
 //
 // Comprueba si las fechas límite de fábrica siguen el orden de prioridad
-// del Tablero, intercalando los proyectos por "turnos con peso":
+// del Tablero, intercalando los proyectos por "turnos con peso".
+// Solo mira la COLA (OPs en "enviado a fábrica"), que es lo que ordena la
+// regla de 30 días + 1 día por plano; lo que ya está en producción conserva
+// su fecha y solo se cuenta aparte.
 //
-//   · cada proyecto recibe un peso según su lugar entre los proyectos
-//     activos (por defecto #1 → 3, #2 → 2, el resto → 1);
+//   · cada proyecto con OPs en cola recibe un peso según su lugar en el
+//     Tablero (por defecto #1 → 3, #2 → 2, el resto → 1);
 //   · la k-ésima OP pendiente de un proyecto tiene turno = k ÷ peso
 //     (dentro del proyecto se respeta el orden actual de sus fechas);
 //   · todas las OPs forman una sola fila ordenada por turno (empate: va
@@ -26,7 +29,8 @@
 const RevisionOrden = {
   _LS: 'wp_revision_orden_cfg',
   _DEFAULT: { p1: 3, p2: 2, resto: 1, tol: 3 },
-  _EXCLUIR: ['en pintura', 'empaque', 'pendiente por obra'],   // ya salieron de fábrica o no ocupan capacidad
+  _COLA: 'enviado a fabrica',                                  // la cola que ordena la regla 30 + 1
+  _FUERA: ['en pintura', 'empaque', 'pendiente por obra'],     // ya salieron de fábrica o no ocupan capacidad
 
   _esc(s) {
     return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -53,8 +57,8 @@ const RevisionOrden = {
 
   // ── Cálculo ──
   analizar(ops, priority, cfg, esUrgente = () => false) {
-    const hoy = this._dia(new Date());
-    const activas = (ops || []).filter(o => !this._EXCLUIR.includes(this._norm(o.status)));
+    const activas = (ops || []).filter(o => this._norm(o.status) === this._COLA);
+    const enProduccion = (ops || []).filter(o => { const s = this._norm(o.status); return s !== this._COLA && !this._FUERA.includes(s); }).length;
     const conFecha = activas.filter(o => o.salidaFabrica);
     const sinFecha = activas.length - conFecha.length;
 
@@ -112,18 +116,24 @@ const RevisionOrden = {
     const cumplimiento = pares ? Math.round((1 - inversiones / pares) * 100) : 100;
     const fuera = fila.filter(f => Math.abs(f.desv) > cfg.tol).length;
 
-    // Reparto: OPs que vencen de aquí a 14 días (incluye vencidas) vs lo que tocaría por pesos.
-    const limite = new Date(hoy); limite.setDate(limite.getDate() + 14);
-    const ventana = fila.filter(f => f.real <= limite);
-    const K = ventana.length;
-    const reparto = proyectos.map(p => ({
-      proyecto: p,
-      ...info.get(p),
-      real:     ventana.filter(f => f.proyecto === p).length,
-      esperado: fila.slice(0, K).filter(f => f.proyecto === p).length,
-    })).filter(r => r.real || r.esperado);
+    // Capacidad por proyecto: qué parte de los días se lleva con su peso, y en qué
+    // lugar de la fila queda su última OP (= días después de los 30 de base).
+    const diasItem  = (typeof COLA_DIAS_POR_ITEM !== 'undefined' && Number(COLA_DIAS_POR_ITEM) > 0) ? Number(COLA_DIAS_POR_ITEM) : 1;
+    const diasBase  = (typeof COLA_DIAS_FABRICACION !== 'undefined' && Number(COLA_DIAS_FABRICACION) > 0) ? Number(COLA_DIAS_FABRICACION) : 30;
+    const sumaPesos = proyectos.reduce((s, p) => s + info.get(p).peso, 0) || 1;
+    const capacidad = proyectos.map(p => {
+      const suyas = fila.filter(f => f.proyecto === p);
+      return {
+        proyecto: p,
+        ...info.get(p),
+        n: suyas.length,
+        pct: Math.round(info.get(p).peso / sumaPesos * 100),
+        primera: suyas.length ? suyas[0].pos * diasItem : 0,
+        ultima:  suyas.length ? suyas[suyas.length - 1].pos * diasItem : 0,
+      };
+    });
 
-    return { fila, inversiones, pares, cumplimiento, fuera, sinFecha, excluidas: (ops || []).length - activas.length, reparto, K, info, proyectos };
+    return { fila, inversiones, pares, cumplimiento, fuera, sinFecha, enProduccion, capacidad, diasBase, info, proyectos };
   },
 
   // ── Vista ──
@@ -162,18 +172,14 @@ const RevisionOrden = {
       </tr>`;
     }).join('');
 
-    const reparto = r.reparto.map(x => {
-      const pr = r.K ? Math.round(x.real / r.K * 100) : 0;
-      const pe = r.K ? Math.round(x.esperado / r.K * 100) : 0;
-      const dif = x.real - x.esperado;
-      return `<tr>
+    const capacidad = r.capacidad.map(x => `<tr${x.urgente ? ' style="background:#fff7e6"' : ''}>
         <td class="cron-proyecto">${inst(x.proyecto)}${e(this._corto(x.proyecto))}</td>
         <td>${x.enTablero ? `#${x.tablero}` : '—'} <span class="cron-faint">(peso ${x.peso})</span></td>
-        <td>${x.real} <span class="cron-faint">(${pr}%)</span></td>
-        <td>${x.esperado} <span class="cron-faint">(${pe}%)</span></td>
-        <td>${dif === 0 ? '<span class="cron-faint">0</span>' : `<span class="cron-badge ${dif > 0 ? 'cron-amber' : 'cron-red'}">${dif > 0 ? '+' : ''}${dif}</span>`}</td>
-      </tr>`;
-    }).join('');
+        <td>${x.n}</td>
+        <td>${x.urgente ? '<span class="cron-faint" title="En instalación: va antes que todos">al frente</span>' : `${x.pct}%`}</td>
+        <td>${r.diasBase} + ${x.primera} días</td>
+        <td><strong>${r.diasBase} + ${x.ultima} días</strong></td>
+      </tr>`).join('');
 
     const chips = r.proyectos.map(p => {
       const on = !!r.info.get(p)?.urgente;
@@ -185,8 +191,8 @@ const RevisionOrden = {
 
     root.innerHTML = `
       <div style="margin:12px 0 6px;font-size:13px;color:var(--text-muted,#666);line-height:1.5">
-        Compara las fechas límite actuales con el orden que tocaría según el <strong>Tablero</strong>, intercalando los proyectos por peso.
-        La <strong>fecha ideal</strong> usa las mismas fechas que ya existen, repartidas en ese orden. Solo revisa: no cambia nada en ClickUp.
+        Revisa la <strong>cola</strong> (OPs en "enviado a fábrica") contra el orden que tocaría según el <strong>Tablero</strong>, intercalando los proyectos por peso.
+        La <strong>fecha ideal</strong> usa las mismas fechas que ya existen, repartidas en ese orden. Lo que ya está en producción conserva su fecha y no se reordena. Solo revisa: no cambia nada en ClickUp.
       </div>
       <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin:8px 0 12px;font-size:13px">
         <span>Peso proyecto #1 ${inp('p1', cfg.p1)}</span>
@@ -202,18 +208,18 @@ const RevisionOrden = {
         ${card(`<span style="${tone}">${r.cumplimiento}%</span>`, 'Cumplimiento del orden (pares de OPs en el orden correcto)')}
         ${card(r.inversiones, `Inversiones (de ${r.pares} pares con fechas distintas)`)}
         ${card(r.fuera, `OPs a más de ${cfg.tol} día${cfg.tol !== 1 ? 's' : ''} de su fecha ideal`)}
-        ${card(r.fila.length, `OPs revisadas${r.sinFecha ? ` · ${r.sinFecha} sin fecha` : ''}${r.excluidas ? ` · ${r.excluidas} en pintura/empaque/pend. por obra` : ''}`)}
+        ${card(r.fila.length, `OPs en cola revisadas${r.sinFecha ? ` · ${r.sinFecha} sin fecha` : ''}${r.enProduccion ? ` · ${r.enProduccion} ya en producción (no se reordenan)` : ''}`)}
       </div>
 
-      ${r.reparto.length ? `
+      ${r.capacidad.length ? `
       <div class="cron-block">
         <div class="cron-block-hdr">
-          <span class="cron-hdr-name">Reparto: lo que vence de aquí a 14 días (incluye vencidas)</span>
-          <span class="cron-hdr-meta"><span class="cron-hdr-count">${r.K} OP${r.K !== 1 ? 's' : ''}</span></span>
+          <span class="cron-hdr-name">Capacidad por proyecto (con los pesos de arriba)</span>
+          <span class="cron-hdr-meta"><span class="cron-hdr-count">Cambia un peso y mira cómo se mueve la última OP de cada proyecto</span></span>
         </div>
         <table class="cron-tbl">
-          <thead><tr><th>Proyecto</th><th>Prioridad</th><th>Vencen (real)</th><th>Tocaría (ideal)</th><th>Diferencia</th></tr></thead>
-          <tbody>${reparto}</tbody>
+          <thead><tr><th>Proyecto</th><th>Prioridad</th><th>OPs en cola</th><th>% de los días</th><th>Primera OP sale</th><th>Última OP sale</th></tr></thead>
+          <tbody>${capacidad}</tbody>
         </table>
       </div>` : ''}
 
