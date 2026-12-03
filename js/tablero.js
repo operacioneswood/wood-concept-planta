@@ -75,6 +75,9 @@ const Tablero = {
   _orden: [],                 // todos los proyectos, en orden de prioridad (tal como se dibujó)
   _sec: { g: [], c: [] },     // proyectos de cada sección (g = grandes, c = chicos)
   _m: null,
+  // Estados en los que la OP todavía no llegó a fábrica (diseño o esperando obra).
+  NO_FABRICA: new Set(['pendiente por obra', 'sin asignar', 'asignado', 'proximos a entrar', 'en dibujo',
+    'enviado a aprobacion', 'revision de constructivo', 'correccion cotizacion']),
 
   render({ ops, dbData }) {
     this._ensureUi();
@@ -130,13 +133,16 @@ const Tablero = {
       const total = Math.max(g ? g.total : 0, pops.length);
       // Pendiente = todavía tiene OPs en diseño o esperando entrar a producción. Si no, ya está todo asignado.
       const pendiente = (g ? g.pendientes > 0 : false) || pops.some(op => Grupos.POR_ASIGNAR.has(op.status));
-      info.set(proj, { ops: pops, g, total, pendiente, grande: total >= Grupos.GRANDE_MIN, primerEnvio: g ? g.primerEnvio : null });
+      // En fábrica = al menos una OP ya salió de diseño / espera de obra (enviada a fábrica o más adelante).
+      const enFabrica = pops.some(op => !this.NO_FABRICA.has(op.status));
+      info.set(proj, { ops: pops, g, total, pendiente, enFabrica, grande: total >= Grupos.GRANDE_MIN, primerEnvio: g ? g.primerEnvio : null });
     }
-    // La lista solo muestra los proyectos con algo por asignar; los demás quedan guardados (con su lugar
-    // en la prioridad) y vuelven solos si llega una cotización nueva con el mismo nombre.
-    const orden = completo.filter(n => info.get(n).pendiente);
+    // La lista solo muestra los proyectos con algo por asignar y con algo ya en fábrica; los demás quedan
+    // guardados (con su lugar en la prioridad) y vuelven solos cuando cambian de situación.
+    const orden = completo.filter(n => info.get(n).pendiente && info.get(n).enFabrica);
     return {
       orden, info,
+      sinFabrica: completo.filter(n => info.get(n).pendiente && !info.get(n).enFabrica),
       ocultos: completo.filter(n => !info.get(n).pendiente),
       grandes: orden.filter(n => info.get(n).grande),
       chicos:  orden.filter(n => !info.get(n).grande),
@@ -185,8 +191,18 @@ const Tablero = {
 
   // Proyectos que salieron de la lista porque ya no tienen OPs por asignar (solo informativo).
   _ocultosHtml(m) {
-    if (!m.ocultos.length) return '';
-    return `
+    const sf = m.sinFabrica || [];
+    const htmlSf = !sf.length ? '' : `
+      <details class="tablero-ocultos">
+        <summary>Sin nada en fábrica todavía (${sf.length})</summary>
+        <div class="tablero-ocultos-l">${sf.map(n => {
+          const inf = m.info.get(n);
+          return `<div class="tablero-ocultos-i"><span>${esc(n)}</span><small>${inf.ops.length} en diseño / pendiente por obra</small></div>`;
+        }).join('')}</div>
+        <div class="tablero-ocultos-n">Vuelven solos a la lista, en su mismo lugar de prioridad, cuando una OP llegue a fábrica.</div>
+      </details>`;
+    if (!m.ocultos.length) return htmlSf;
+    return htmlSf + `
       <details class="tablero-ocultos">
         <summary>Ya asignados, sin OPs pendientes (${m.ocultos.length})</summary>
         <div class="tablero-ocultos-l">${m.ocultos.map(n => {
