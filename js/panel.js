@@ -7,10 +7,10 @@ const Panel = {
   _planosMap:      {},
   _personasMap:    {},
   _stageStatusMap: {},
-  _sub:            'personal',   // 'personal' | 'reprocesos'
+  _sub:            'personal',   // 'personal' | 'reprocesos' | 'muestras'
   _subOk:          false,
 
-  // Pestañas del Panel: "Personal" (lo de siempre) y "Reprocesos", más el botón Actualizaciones.
+  // Pestañas del Panel: "Personal" (lo de siempre), "Reprocesos" y "Muestras", más el botón Actualizaciones.
   _initSubtabs() {
     if (this._subOk) return;
     this._subOk = true;
@@ -22,16 +22,20 @@ const Panel = {
 
   _applySub() {
     const rep = this._sub === 'reprocesos';
+    const mue = this._sub === 'muestras';
     document.querySelectorAll('#panel-subtabs .cron-subtab').forEach(b => b.classList.toggle('active', b.dataset.psub === this._sub));
-    el('panel-metrics').style.display = rep ? 'none' : '';
-    el('panel-body').style.display    = rep ? 'none' : '';
-    el('panel-repro').style.display   = rep ? '' : 'none';
+    el('panel-metrics').style.display  = rep || mue ? 'none' : '';
+    el('panel-body').style.display     = rep || mue ? 'none' : '';
+    el('panel-repro').style.display    = rep ? '' : 'none';
+    el('panel-muestras').style.display = mue ? '' : 'none';
     if (rep) Reprocesos.mount(el('panel-repro'), { ops: [...(App._data?.ops || []), ...(App._data?.opsEmpaque || [])] });
+    if (mue) Muestras.mount(el('panel-muestras'));
   },
 
   render({ ops, ebanistas, dbData, fieldIds }) {
     this._initSubtabs();
     Reprocesos.refresh();   // mantiene al día el contador de reprocesos abiertos
+    Muestras.refresh();     // y el de muestras abiertas
     this._fieldIds       = fieldIds || {};
     this._planosMap      = App.buildPlanosMap(dbData);
     this._stageStatusMap = App.buildStageStatusMap(ops);
