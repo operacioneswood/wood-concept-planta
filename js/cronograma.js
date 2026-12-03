@@ -301,6 +301,7 @@ applySearch();
     });
     Calendario.render(root, {
       key:    'planta-fabrica',
+      printTitle: 'Fábrica · Fecha límite',
       events,
       query:  this._search || '',
       legend: [
