@@ -16,9 +16,6 @@ const Muestras = {
   _root:     null,
   _f:        { q: '', tipo: '', ver: 'abiertos' },
 
-  // Enlace del formulario oficial de muestras (botón "Nueva muestra").
-  _FORM_URL: 'https://docs.google.com/forms/d/e/1FAIpQLSfbWSzeVwirqhwOK4DVs_Ri_btKQhN64lhl1qIySE1kisjzBA/viewform',
-
   // ── Datos ────────────────────────────────────────────────────
   openCount() { return this._rows.filter(r => r.estado !== 'terminado').length; },
 
@@ -125,7 +122,6 @@ const Muestras = {
             <option value="laca" ${this._f.tipo === 'laca' ? 'selected' : ''}>Laca</option>
             <option value="chapilla" ${this._f.tipo === 'chapilla' ? 'selected' : ''}>Chapilla</option>
           </select>
-          ${this._FORM_URL ? '<button class="btn-primary btn-sm" data-mu="nueva" title="Abre el formulario oficial de muestras">＋ Nueva muestra</button>' : ''}
         </div>
         <div class="rp-tabs">
           <button class="rp-tab ${this._f.ver === 'abiertos' ? 'on' : ''}" data-mu="ver" data-v="abiertos">Abiertas (${abiertas})</button>
@@ -157,7 +153,6 @@ const Muestras = {
     if (!b) return;
     const a = b.dataset.mu, id = b.dataset.id;
     if (a === 'ver') { this._f.ver = b.dataset.v; this._draw(); }
-    else if (a === 'nueva') window.open(this._FORM_URL, '_blank', 'noopener');
     else if (a === 'terminar') this._update(id, { estado: 'terminado', terminado_en: new Date().toISOString() });
     else if (a === 'reabrir') this._update(id, { estado: 'abierto', terminado_en: null });
     else if (a === 'borrar') this._borrar(id);
