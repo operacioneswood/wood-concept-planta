@@ -282,8 +282,10 @@ applySearch();
     const root = wrap.querySelector('#cron-cal');
     if (!root || typeof Calendario === 'undefined') return;
     const COLORS = { 'cron-red': '#c0392b', 'cron-amber': '#d68910', 'cron-green': '#2e8b57' };
-    const conFecha = this._ops.filter(op => this._effectiveDate(op));
-    const sinFecha = this._ops.length - conFecha.length;
+    // Lo pendiente por obra no sale en el calendario (todavía no está en fábrica).
+    const visibles = this._ops.filter(op => normStr(op.status || '') !== 'pendiente por obra');
+    const conFecha = visibles.filter(op => this._effectiveDate(op));
+    const sinFecha = visibles.length - conFecha.length;
     const events = conFecha.map(op => {
       const d  = this._effectiveDate(op);
       const st = this._statusInfo(d);
