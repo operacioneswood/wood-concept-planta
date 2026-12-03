@@ -942,6 +942,12 @@ _urgencyCounts(ops) {
           if (!confirm('¿Quitar esta fecha también en ClickUp?')) { inp.value = this._toInputVal(prev); return; }
         }
         const ms = clearing ? null : new Date(val + 'T00:00:00').getTime();
+        // La fecha límite solo puede ser de lunes a sábado.
+        if (!clearing && fieldkey === 'salidaFabrica' && new Date(ms).getDay() === 0) {
+          alert('La fecha límite no puede ser domingo. Elige un día de lunes a sábado.');
+          inp.value = this._toInputVal(op.salidaFabrica);
+          return;
+        }
         inp.disabled = true;
         try {
           if (fieldkey === 'salidaFabrica') {
