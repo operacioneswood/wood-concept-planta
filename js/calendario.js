@@ -131,7 +131,7 @@ const Calendario = {
     // Panel de impresión: de qué mes a qué mes (por defecto, el que se está viendo).
     let printPanel = '';
     if (st.print) {
-      const meses = this._mesesDisponibles(opts.events, st);
+      const meses = this._mesesDisponibles();
       const opt = sel => meses.map(([y, m]) => `<option value="${y}-${m}" ${y === sel[0] && m === sel[1] ? 'selected' : ''}>${this._MONTHS[m]} ${y}</option>`).join('');
       printPanel = `
         <div class="cal-print">
@@ -185,7 +185,13 @@ const Calendario = {
       }
       b.addEventListener('click', () => {
         const a = b.dataset.pr;
-        if (a === 'open') { st.print = st.print ? null : { desde: [st.y, st.m], hasta: [st.y, st.m] }; this.render(root, opts); }
+        if (a === 'open') {
+          // Arranca en el mes que está en pantalla si está dentro de los 10 meses; si no, en el mes actual.
+          const ms = this._mesesDisponibles();
+          const ini = ms.find(([y, m]) => y === st.y && m === st.m) || ms[0];
+          st.print = st.print ? null : { desde: ini, hasta: ini };
+          this.render(root, opts);
+        }
         else if (a === 'cancel') { st.print = null; this.render(root, opts); }
         else if (a === 'ok') {
           let { desde, hasta } = st.print;
@@ -216,15 +222,11 @@ const Calendario = {
   },
 
   // Meses que se pueden imprimir: del primer al último mes con ítems (y siempre el que se está viendo).
-  _mesesDisponibles(evs, st) {
-    const idx = [st.y * 12 + st.m];
-    for (const ev of (evs || [])) {
-      if (!ev || !ev.start) continue;
-      for (const d of [ev.start, ev.end].filter(Boolean)) { const x = new Date(d); idx.push(x.getFullYear() * 12 + x.getMonth()); }
-    }
-    const lo = Math.min(...idx), hi = Math.min(Math.max(...idx), lo + 36);
+  // Meses que se pueden imprimir: el mes actual y los 9 siguientes (10 en total), nunca meses pasados.
+  _mesesDisponibles() {
+    const hoy = new Date(), lo = hoy.getFullYear() * 12 + hoy.getMonth();
     const out = [];
-    for (let i = lo; i <= hi; i++) out.push([Math.floor(i / 12), i % 12]);
+    for (let i = lo; i < lo + 10; i++) out.push([Math.floor(i / 12), i % 12]);
     return out;
   },
 
