@@ -126,6 +126,7 @@ const Muestras = {
         <div class="rp-tabs">
           <button class="rp-tab ${this._f.ver === 'abiertos' ? 'on' : ''}" data-mu="ver" data-v="abiertos">Abiertas (${abiertas})</button>
           <button class="rp-tab ${this._f.ver === 'terminados' ? 'on' : ''}" data-mu="ver" data-v="terminados">Ver terminadas (${terminadas})</button>
+          ${this._f.ver === 'terminados' && f.length ? `<button class="btn-secondary btn-sm" data-mu="borrar-todas" style="margin-left:auto;color:#b91c1c">🗑 ${f.length < terminadas ? `Eliminar las ${f.length} mostradas` : `Eliminar todas (${f.length})`}</button>` : ''}
         </div>
         ${aviso}
         ${this._ok === null ? '<div class="cron-empty">Cargando muestras…</div>'
@@ -156,6 +157,20 @@ const Muestras = {
     else if (a === 'terminar') this._update(id, { estado: 'terminado', terminado_en: new Date().toISOString() });
     else if (a === 'reabrir') this._update(id, { estado: 'abierto', terminado_en: null });
     else if (a === 'borrar') this._borrar(id);
+    else if (a === 'borrar-todas') this._borrarTerminadas(b);
+  },
+
+  async _borrarTerminadas(boton) {
+    const ids = this._filtrar().filter(r => r.estado === 'terminado').map(r => r.id);
+    if (!ids.length) return;
+    const total = this._rows.filter(r => r.estado === 'terminado').length;
+    const que = ids.length < total ? `las ${ids.length} muestras terminadas que se están mostrando` : `TODAS las muestras terminadas (${ids.length})`;
+    if (!confirm(`¿Eliminar definitivamente ${que}?\n\nNo se puede deshacer.`)) return;
+    boton.disabled = true; boton.textContent = 'Eliminando…';
+    try { await Reprocesos._borrarVarios('muestras', ids); }
+    catch (e) { alert('No se pudieron eliminar todas: ' + (e.message || e)); }
+    if (this._loading) await this._loading;
+    await this.refresh(true);
   },
 
   async _update(id, campos) {
