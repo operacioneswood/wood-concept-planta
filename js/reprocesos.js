@@ -215,6 +215,7 @@ const Reprocesos = {
         <div class="rp-tabs">
           <button class="rp-tab ${this._f.ver === 'abiertos' ? 'on' : ''}" data-rp="ver" data-v="abiertos">Abiertos (${abiertos})</button>
           <button class="rp-tab ${this._f.ver === 'terminados' ? 'on' : ''}" data-rp="ver" data-v="terminados">Ver terminados (${terminados})</button>
+          ${this._f.ver === 'terminados' && f.length ? `<button class="btn-secondary btn-sm" data-rp="borrar-todos" style="margin-left:auto;color:#b91c1c">🗑 ${f.length < terminados ? `Eliminar los ${f.length} mostrados` : `Eliminar todos (${f.length})`}</button>` : ''}
         </div>
         ${aviso}
         ${this._ok === null ? '<div class="cron-empty">Cargando reprocesos…</div>'
@@ -253,6 +254,30 @@ const Reprocesos = {
     else if (a === 'terminar') this._update(id, { estado: 'terminado', terminado_en: new Date().toISOString() });
     else if (a === 'reabrir') this._update(id, { estado: 'abierto', terminado_en: null });
     else if (a === 'borrar') this._borrar(id);
+    else if (a === 'borrar-todos') this._borrarTerminados(b);
+  },
+
+  // ── Eliminar en bloque los terminados ────────────────────────
+  // Borra solo las filas indicadas que SIGAN terminadas (si alguien reabrió una
+  // mientras tanto, se queda). Va por tandas para no pasarse del largo de la URL.
+  async _borrarVarios(tabla, ids) {
+    for (let i = 0; i < ids.length; i += 100) {
+      const { error } = await DB._sb.from(tabla).delete().in('id', ids.slice(i, i + 100)).eq('estado', 'terminado');
+      if (error) throw error;
+    }
+  },
+
+  async _borrarTerminados(boton) {
+    const ids = this._filtrar().filter(r => r.estado === 'terminado').map(r => r.id);
+    if (!ids.length) return;
+    const total = this._rows.filter(r => r.estado === 'terminado').length;
+    const que = ids.length < total ? `los ${ids.length} reprocesos terminados que se están mostrando` : `TODOS los reprocesos terminados (${ids.length})`;
+    if (!confirm(`¿Eliminar definitivamente ${que}?\n\nTambién desaparecen de la bitácora de instalación. No se puede deshacer.`)) return;
+    boton.disabled = true; boton.textContent = 'Eliminando…';
+    try { await this._borrarVarios('reprocesos', ids); }
+    catch (e) { alert('No se pudieron eliminar todos: ' + (e.message || e)); }
+    if (this._loading) await this._loading;
+    await this.refresh(true);
   },
 
   async _update(id, campos) {
