@@ -507,10 +507,17 @@ this._pendingShifts = pending;
   // dropdown option — people added manually from the app are left alone.
   async _pruneStalePersonas(ebanistas, pintores = []) {
     const current = new Set([...ebanistas, ...pintores].map(n => normStr(n)));
-    const stale = (this._dbData.personas || []).filter(p =>
-      p.activo && (p.origen || 'clickup') !== 'manual' && !current.has(normStr(p.nombre))
-    );
+    const vivas = (this._dbData.personas || []).filter(p => p.activo && (p.origen || 'clickup') !== 'manual');
+    const stale = vivas.filter(p => !current.has(normStr(p.nombre)));
     if (!stale.length) return;
+
+    // Protección: si ClickUp respondió sin el desplegable (o con muchas menos opciones de golpe),
+    // lo más probable es una lectura incompleta, no que se hayan borrado a todos. Desactivar es
+    // permanente en la base y no se reactiva solo, así que en ese caso no se toca a nadie.
+    if (!current.size || stale.length > Math.max(2, Math.floor(vivas.length / 3))) {
+      console.warn(`[App] Personal NO desactivado: ClickUp devolvió ${current.size} opciones y ${stale.length} de ${vivas.length} parecerían sobrar. Se asume lectura incompleta.`);
+      return;
+    }
 
     for (const p of stale) {
       try { await DB.setPersonaActivo(p.nombre, false); } catch (e) { console.warn('[App] prune:', p.nombre, e.message); }
