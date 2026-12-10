@@ -38,7 +38,9 @@
     b.type = 'button';
     b.textContent = '🧪';
     b.title = activo ? 'Modo PORTAL (prueba) encendido. Toca para volver a ClickUp.' : 'Datos desde ClickUp. Toca para probar con el portal (solo ítems de práctica).';
-    if (activo) b.style.cssText = 'background:#1f1a15;color:#fff;border-color:#1f1a15';
+    b.style.display = 'none';                       // solo lo ven los administradores (ver revisarAdmin)
+    if (activo) { b.style.background = '#1f1a15'; b.style.color = '#fff'; b.style.borderColor = '#1f1a15'; }
+    try { if (localStorage.getItem('wp_es_admin') === '1') b.style.display = ''; } catch (e) { /* nada */ }
     b.addEventListener('click', () => {
       try { if (activo) localStorage.removeItem(LLAVE); else localStorage.setItem(LLAVE, 'portal'); } catch (e) { /* nada */ }
       try { localStorage.removeItem('wp_tasks_cache'); localStorage.removeItem('wp_tasks_cache_portal'); } catch (e) { /* nada */ }
@@ -48,6 +50,34 @@
     caja.insertBefore(b, r ? r.nextSibling : caja.firstChild);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', botonFuente); else botonFuente();
+
+  // Solo los administradores ven el botón 🧪. Se sabe quién es por el usuario de la Bitácora (o, si aún no se abre,
+  // preguntándole a la base con la sesión); se recuerda en este navegador para mostrarlo al instante la próxima vez.
+  // Si alguien que no es administrador tiene el modo portal encendido, se apaga solo.
+  let consultandoAdm = false;
+  function decidirAdmin(esAdm) {
+    try { if (esAdm) localStorage.setItem('wp_es_admin', '1'); else localStorage.removeItem('wp_es_admin'); } catch (e) { /* nada */ }
+    const b = document.getElementById('btn-fuente');
+    if (b) b.style.display = esAdm ? '' : 'none';
+    if (!esAdm && activo) {
+      try { localStorage.removeItem(LLAVE); localStorage.removeItem('wp_tasks_cache'); localStorage.removeItem('wp_tasks_cache_portal'); } catch (e) { /* nada */ }
+      location.href = location.pathname;
+    }
+  }
+  async function revisarAdmin() {
+    const V = typeof VistaProyectos !== 'undefined' ? VistaProyectos : null;
+    if (V && V.yo) { decidirAdmin(!!V.yo.es_admin); return true; }
+    if (V && V.session && V.sb && !consultandoAdm) {
+      consultandoAdm = true;
+      try {
+        const r = await V.sb.from('usuarios').select('es_admin').eq('auth_id', V.session.user.id).maybeSingle();
+        if (r && r.data) { decidirAdmin(!!r.data.es_admin); return true; }
+      } catch (e) { /* se vuelve a intentar */ }
+      consultandoAdm = false;
+    }
+    return false;
+  }
+  const relojAdm = setInterval(async () => { if (await revisarAdmin()) clearInterval(relojAdm); }, 2500);
 
   if (!activo || typeof PlantaAPI === 'undefined') return;
 
