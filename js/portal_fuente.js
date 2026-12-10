@@ -198,6 +198,7 @@
       fieldIds, lastSync: Date.now(), fuente: 'portal',
     };
     this._setCache(result);
+    P.ultima = Date.now();
     pintarBarra();
     prog(ops.length + ' OPs activos encontrados.');
     return result;
@@ -309,6 +310,25 @@
     if (App._syncPromise) { try { await App._syncPromise; } catch (e) { /* nada */ } }
     return App._sync({ force: true });
   };
+
+  // ── En vivo: cuando el motor de la Bitácora avisa de un cambio ("pv-cambio"), Planta se vuelve a leer ──
+  // (el aviso lo manda js/edicion.js de reportes por Supabase Realtime). Planta también escribe al sincronizar
+  // (fechas de la cola), así que se deja un respiro de 8 s entre lecturas para no rebotar.
+  function lecturaViva() {
+    clearTimeout(P.espera);
+    const falta = Math.max(1200, 8000 - (Date.now() - (P.ultimaViva || 0)));
+    P.espera = setTimeout(function intentar() {
+      if (document.hidden) return;
+      const a = document.activeElement;
+      if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) { P.espera = setTimeout(intentar, 2500); return; }   // no se pisa lo que alguien está escribiendo
+      P.ultimaViva = Date.now();
+      sincronizar();
+    }, falta);
+  }
+  window.addEventListener('pv-cambio', lecturaViva);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && Date.now() - (P.ultima || 0) > 20000) lecturaViva();
+  });
 
   // Crea 1 proyecto de práctica con 3 OPs ya "enviadas a fábrica"
   async function crearPractica(btn) {
