@@ -8,6 +8,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/styles.css">
+  <!-- Bitácora de Fábrica (portal): estilos del motor, servidos desde wood-concept-reportes -->
+  <link rel="stylesheet" href="https://wood-concept-reportes.vercel.app/css/proyectos.css">
+  <link rel="stylesheet" href="https://wood-concept-reportes.vercel.app/css/simulador.css">
+  <link rel="stylesheet" href="https://wood-concept-reportes.vercel.app/css/filtros.css">
+  <link rel="stylesheet" href="https://wood-concept-reportes.vercel.app/css/vistas.css">
+  <link rel="stylesheet" href="https://wood-concept-reportes.vercel.app/css/ficha.css">
+  <link rel="stylesheet" href="https://wood-concept-reportes.vercel.app/css/celdas.css">
 </head>
 <body>
 
@@ -23,6 +30,7 @@
       <button class="nav-btn active" data-tab="panel">Panel</button>
       <button class="nav-btn" data-tab="tablero">Tablero</button>
       <button class="nav-btn" data-tab="proyectos">Proyectos</button>
+      <button class="nav-btn" data-tab="bitacora" data-screen="proyectos">Bitácora</button>
       <button class="nav-btn" data-tab="asignacion">Asignación</button>
       <button class="nav-btn" data-tab="cronograma">Cronograma</button>
       <button class="nav-btn" data-tab="rendimiento">Rendimiento</button>
@@ -84,6 +92,11 @@
         <div class="section-heading" id="completed-heading" style="display:none">OPs completados</div>
         <div id="completed-table"></div>
       </div>
+    </div>
+
+    <!-- ══════════════ BITÁCORA DE FÁBRICA (portal) ══════════════ -->
+    <div id="tab-bitacora" class="tab-screen">
+      <div class="pv-wrap" id="pv-body"></div>
     </div>
 
     <!-- ══════════════ ASIGNACIÓN ══════════════ -->
@@ -225,5 +238,23 @@
   <script src="js/prioridades.js"></script>
   <script src="js/cronograma.js"></script>
   <script src="js/app.js"></script>
+
+  <!-- Bitácora de Fábrica (portal): el mismo motor que Diseño y Ventas, cargado desde wood-concept-reportes -->
+  <script>
+    window.PV_BITACORA = 'fabrica';
+    window.PV_NOMBRE = 'Fábrica';
+    window.PV_STORAGE_KEY = 'sb-portal-bitacora';   // sesión propia, para no chocar con el cliente de Planta
+    window.PV_NO_AUTOABRIR = true;                  // la pestaña se abre al tocarla
+  </script>
+  <script src="https://wood-concept-reportes.vercel.app/js/proyectos.js"></script>
+  <script src="https://wood-concept-reportes.vercel.app/js/simulador.js"></script>
+  <script src="https://wood-concept-reportes.vercel.app/js/filtros.js"></script>
+  <script src="https://wood-concept-reportes.vercel.app/js/vistas.js"></script>
+  <script src="https://wood-concept-reportes.vercel.app/js/ajustes.js"></script>
+  <script src="https://wood-concept-reportes.vercel.app/js/ficha.js"></script>
+  <script src="https://wood-concept-reportes.vercel.app/js/celdas.js"></script>
+  <script src="https://wood-concept-reportes.vercel.app/js/acciones.js"></script>
+  <script src="https://wood-concept-reportes.vercel.app/js/edicion.js"></script>
+  <script src="https://wood-concept-reportes.vercel.app/js/fabrica.js"></script>
 </body>
 </html>
