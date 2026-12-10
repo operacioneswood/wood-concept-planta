@@ -280,7 +280,13 @@
   }
   document.addEventListener('DOMContentLoaded', pintarBarra);
 
-  const sincronizar = () => { try { PlantaAPI.clearCache(); } catch (e) { /* nada */ } return typeof App !== 'undefined' ? App._sync({ force: true }) : null; };
+  // Si Planta ya estaba refrescando, se espera a que termine y se vuelve a refrescar (si no, quedaría con datos viejos)
+  const sincronizar = async () => {
+    try { PlantaAPI.clearCache(); } catch (e) { /* nada */ }
+    if (typeof App === 'undefined') return null;
+    if (App._syncPromise) { try { await App._syncPromise; } catch (e) { /* nada */ } }
+    return App._sync({ force: true });
+  };
 
   // Crea 1 proyecto de práctica con 3 OPs ya "enviadas a fábrica"
   async function crearPractica(btn) {
