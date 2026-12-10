@@ -103,7 +103,7 @@ const Proyectos = {
     const ct           = contratistas[op.id];
     const opTiempos    = (tiemposMap || {})[op.id] || {};
 
-    const searchText = `${op.project || ''} ${op.noOp || ''} ${op.name || ''}`.toLowerCase();
+    const searchText = `${op.project || ''} ${op.noOp || ''} ${op.name || ''}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
     return `
       <div class="proj-card" data-op-id="${esc(op.id)}" data-search="${esc(searchText)}">
@@ -683,7 +683,7 @@ const Proyectos = {
     const input = document.getElementById('proy-search');
     if (!input) return;
     input.addEventListener('input', () => {
-      const q = input.value.toLowerCase().trim();
+      const q = normStr(input.value);
       document.querySelectorAll('.proj-card').forEach(card => {
         card.style.display = (!q || (card.dataset.search || '').includes(q)) ? '' : 'none';
       });
