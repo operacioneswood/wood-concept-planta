@@ -27,6 +27,28 @@
   } catch (e) { /* sin almacenamiento */ }
   let activo = false;
   try { activo = localStorage.getItem(LLAVE) === 'portal'; } catch (e) { /* nada */ }
+
+  // Botón del encabezado: enciende / apaga el modo portal sin cambiar de dirección (se ve en los dos modos)
+  function botonFuente() {
+    const caja = document.querySelector('.nav-right');
+    if (!caja || document.getElementById('btn-fuente')) return;
+    const b = document.createElement('button');
+    b.className = 'btn-icon';
+    b.id = 'btn-fuente';
+    b.type = 'button';
+    b.textContent = '🧪';
+    b.title = activo ? 'Modo PORTAL (prueba) encendido. Toca para volver a ClickUp.' : 'Datos desde ClickUp. Toca para probar con el portal (solo ítems de práctica).';
+    if (activo) b.style.cssText = 'background:#1f1a15;color:#fff;border-color:#1f1a15';
+    b.addEventListener('click', () => {
+      try { if (activo) localStorage.removeItem(LLAVE); else localStorage.setItem(LLAVE, 'portal'); } catch (e) { /* nada */ }
+      try { localStorage.removeItem('wp_tasks_cache'); localStorage.removeItem('wp_tasks_cache_portal'); } catch (e) { /* nada */ }
+      location.href = location.pathname;
+    });
+    const r = caja.querySelector('#btn-refresh');
+    caja.insertBefore(b, r ? r.nextSibling : caja.firstChild);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', botonFuente); else botonFuente();
+
   if (!activo || typeof PlantaAPI === 'undefined') return;
 
   const P = {
@@ -268,7 +290,7 @@
       b.addEventListener('click', e => {
         const a = e.target.closest('[data-pf]');
         if (!a) return;
-        if (a.dataset.pf === 'clickup') { try { localStorage.removeItem(LLAVE); } catch (x) { /* nada */ } location.href = location.pathname + '?fuente=clickup'; }
+        if (a.dataset.pf === 'clickup') { try { localStorage.removeItem(LLAVE); localStorage.removeItem('wp_tasks_cache'); } catch (x) { /* nada */ } location.href = location.pathname; }
         else if (a.dataset.pf === 'crear') crearPractica(a);
         else if (a.dataset.pf === 'borrar') borrarPracticas(a);
       });
