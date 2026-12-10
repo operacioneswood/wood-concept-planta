@@ -208,7 +208,7 @@ const ops = [...(activeOps || []), ...(opsEmpaque || [])];
       `;
     }).join('');
 
-    const searchText = `${op.project || ''} ${op.noOp || ''} ${op.name || ''}`.toLowerCase();
+    const searchText = `${op.project || ''} ${op.noOp || ''} ${op.name || ''}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
     const op2Attr = ` data-op2="${esc(linkedOp?.id || '')}"`;
 
@@ -317,7 +317,7 @@ const ops = [...(activeOps || []), ...(opsEmpaque || [])];
     const filterBtn   = document.getElementById('asign-filter-btn');
 
     const applyFilters = () => {
-      const q = searchInput?.value.toLowerCase().trim() || '';
+      const q = normStr(searchInput?.value || '');
       document.querySelectorAll('.asign-card').forEach(card => {
         const matchSearch = !q || (card.dataset.search || '').includes(q);
         const matchFilter = !this._filterActive || card.classList.contains('asign-row-assigned');
