@@ -134,6 +134,7 @@ const Reprocesos = {
   _foto(u, i, total) {
     const m = u.match(/[?&]id=([\w-]+)/) || u.match(/\/d\/([\w-]+)/);
     const etiqueta = '📎 Imagen' + (total > 1 ? ' ' + (i + 1) : '');
+    if (!m && /\.(jpe?g|png|gif|webp)(\?|$)/i.test(u)) return '<a class="rp-foto" href="' + esc(u) + '" target="_blank" rel="noopener" title="Abrir imagen"><img src="' + esc(u) + '" alt="' + esc(etiqueta) + '" loading="lazy"></a>';
     if (!m) return `<a class="rp-lnk" href="${esc(u)}" target="_blank" rel="noopener">${etiqueta}</a>`;
     const big = `https://drive.google.com/file/d/${m[1]}/view`;
     const th  = `https://drive.google.com/thumbnail?id=${m[1]}&sz=w400`;
@@ -176,6 +177,7 @@ const Reprocesos = {
                    <option value="fabrica" ${r.atencion === 'fabrica' ? 'selected' : ''}>Regresa a fábrica</option>
                  </select></label>
                <button class="btn-primary btn-sm" data-rp="terminar" data-id="${esc(r.id)}">✔ Terminado</button>`}
+          <button class="btn-secondary btn-sm" data-rp="editar" data-id="${esc(r.id)}" title="Editar este reproceso">✏ Editar</button>
         </div>
       </div>`;
   },
@@ -254,6 +256,7 @@ const Reprocesos = {
     else if (a === 'terminar') this._update(id, { estado: 'terminado', terminado_en: new Date().toISOString() });
     else if (a === 'reabrir') this._update(id, { estado: 'abierto', terminado_en: null });
     else if (a === 'borrar') this._borrar(id);
+    else if (a === 'editar') this._editar(id);
     else if (a === 'borrar-todos') this._borrarTerminados(b);
   },
 
@@ -386,6 +389,163 @@ const Reprocesos = {
         confirm('Esta OP está en estado Reproceso en ClickUp.\n\n¿Regresarla a "' + r.estado_previo + '"?')) {
       await this._alTerminar(r);
     }
+  },
+
+  // ── Editar un reproceso (textos e imágenes) ──────────────────
+  // Las imágenes nuevas se suben al almacenamiento de Supabase (bucket público "reprocesos-fotos")
+  // y su enlace se agrega a imagen_url, igual que las que llegan del formulario.
+  _BUCKET: 'reprocesos-fotos',
+
+  _urlsImg(r) { return (r.imagen_url || '').split(/[,\s]+/).filter(u => /^https?:\/\//.test(u)); },
+
+  _miniatura(u) {
+    const m = u.match(/[?&]id=([\w-]+)/) || u.match(/\/d\/([\w-]+)/);
+    return m ? 'https://drive.google.com/thumbnail?id=' + m[1] + '&sz=w200' : u;
+  },
+
+  // Reduce la foto (máx. 1600 px, JPEG) para que suba rápido desde el celular.
+  _comprimir(file) {
+    return new Promise(resolve => {
+      if (!/^image\//.test(file.type)) { resolve(file); return; }
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.naturalWidth * k));
+        c.height = Math.max(1, Math.round(img.naturalHeight * k));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        c.toBlob(b => resolve(b || file), 'image/jpeg', 0.82);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
+      img.src = url;
+    });
+  },
+
+  // Ruta dentro del bucket a partir del enlace público (null si la imagen no es nuestra)
+  _rutaDe(u) {
+    const i = u.indexOf('/' + this._BUCKET + '/');
+    return i < 0 ? null : decodeURIComponent(u.slice(i + this._BUCKET.length + 2).split('?')[0]);
+  },
+
+  _editar(id) {
+    const r = this._rows.find(x => x.id === id);
+    if (!r) return;
+    document.getElementById('rp-modal')?.remove();
+    const val = k => (r[k] == null ? '' : (k === 'fecha' ? String(r[k]).slice(0, 10) : String(r[k])));
+    const campo = (k, lbl, tipo) => '<label>' + lbl + '<input type="' + (tipo || 'text') + '" data-k="' + k + '" value="' + esc(val(k)) + '"></label>';
+    const base = ['Diseño', 'Fabrica', 'Instalacion', 'Cliente'];
+    const orig0 = r.origen || '';
+    const lista = base.some(o => this._norm(o) === this._norm(orig0)) ? base : [orig0].concat(base);
+    const opsHtml = lista.map(o => '<option value="' + esc(o) + '"' + (this._norm(o) === this._norm(orig0) ? ' selected' : '') + '>' + esc(o || 'Sin origen') + '</option>').join('');
+    let imgs = this._urlsImg(r);
+    const subidas = [];                         // imágenes subidas en esta ventana: { ruta, url }
+
+    const m = document.createElement('div');
+    m.id = 'rp-modal';
+    m.className = 'rp-ov';
+    m.innerHTML = '<div class="rp-card-modal">'
+      + '<div class="rp-mh"><b>✏ Editar reproceso</b><button class="rp-x" data-m="x">✕</button></div>'
+      + '<div class="rp-mb">'
+      + campo('fecha', 'Fecha', 'date') + campo('encargado', 'Nombre del encargado')
+      + campo('cliente', 'Cliente') + campo('op_texto', 'OP')
+      + campo('cantidad', 'Cantidad') + campo('acabado', 'Acabado')
+      + campo('pieza', 'Pieza')
+      + '<label>Origen del reproceso<select data-k="origen">' + opsHtml + '</select></label>'
+      + campo('disenador', 'Nombre del diseñador')
+      + '<label class="rp-full">Motivo del reproceso<textarea data-k="motivo" rows="3">' + esc(val('motivo')) + '</textarea></label>'
+      + '<div class="rp-full"><div class="rp-ed-tit">Imágenes</div><div class="rp-fotos rp-ed-fotos"></div>'
+      + '<div class="rp-ed-add"><button type="button" class="btn-secondary btn-sm" data-m="addimg">＋ Agregar imagen</button><span class="rp-dim rp-ed-msg"></span></div>'
+      + '<input type="file" accept="image/*" multiple hidden class="rp-ed-file"></div>'
+      + '</div>'
+      + '<div class="rp-mf"><button class="btn-secondary" data-m="x">Cancelar</button><button class="btn-primary" data-m="ok">Guardar</button></div>'
+      + '</div>';
+    document.body.appendChild(m);
+
+    const fotos = m.querySelector('.rp-ed-fotos'), msg = m.querySelector('.rp-ed-msg'), file = m.querySelector('.rp-ed-file');
+    const pintar = () => {
+      fotos.innerHTML = imgs.length
+        ? imgs.map((u, i) => '<span class="rp-edfoto"><img src="' + esc(this._miniatura(u)) + '" alt="Imagen ' + (i + 1) + '">'
+            + '<button type="button" class="rp-edfoto-x" data-m="delimg" data-i="' + i + '" title="Quitar esta imagen">✕</button></span>').join('')
+        : '<span class="rp-dim">Sin imágenes</span>';
+      fotos.querySelectorAll('img').forEach(im => im.addEventListener('error', () => {
+        im.replaceWith(Object.assign(document.createElement('span'), { textContent: '📎', className: 'rp-dim' }));
+      }));
+    };
+    pintar();
+
+    const cerrar = descartar => {
+      m.remove();
+      if (descartar && subidas.length) {      // se canceló: las imágenes que ya se habían subido se borran
+        Promise.resolve(DB._sb.storage.from(this._BUCKET).remove(subidas.map(s => s.ruta))).catch(() => {});
+      }
+    };
+
+    file.addEventListener('change', async () => {
+      const archivos = [...file.files];
+      file.value = '';
+      if (!archivos.length) return;
+      const bk = DB._sb.storage.from(this._BUCKET);
+      for (const f of archivos) {
+        msg.textContent = 'Subiendo ' + f.name + '…';
+        const blob = await this._comprimir(f);
+        const ext = blob.type === 'image/jpeg' ? 'jpg' : ((f.name.split('.').pop() || 'img').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'img');
+        const ruta = id + '/' + Date.now() + '-' + Math.random().toString(36).slice(2, 7) + '.' + ext;
+        const { error } = await bk.upload(ruta, blob, { contentType: blob.type || f.type || 'image/jpeg', upsert: false });
+        if (error) {
+          msg.textContent = '';
+          alert(/row-level|policy|not found|bucket/i.test(error.message)
+            ? 'Todavía no está activado el guardado de imágenes en la base de datos (falta correr el SQL 27 en Supabase). Los textos sí se pueden editar.'
+            : 'No se pudo subir ' + f.name + ': ' + error.message);
+          return;
+        }
+        const url = bk.getPublicUrl(ruta).data.publicUrl;
+        subidas.push({ ruta, url });
+        imgs.push(url);
+        pintar();
+      }
+      msg.textContent = '';
+    });
+
+    m.addEventListener('click', async e => {
+      if (e.target === m) { cerrar(true); return; }
+      const b = e.target.closest('[data-m]');
+      if (!b) return;
+      const a = b.dataset.m;
+      if (a === 'x') { cerrar(true); return; }
+      if (a === 'addimg') { file.click(); return; }
+      if (a === 'delimg') { imgs.splice(Number(b.dataset.i), 1); pintar(); return; }
+      if (a !== 'ok') return;
+
+      const campos = {};
+      m.querySelectorAll('[data-k]').forEach(inp => {
+        const k = inp.dataset.k, nuevo = inp.value.trim() || null;
+        const antes = (r[k] == null || String(r[k]).trim() === '') ? null : (k === 'fecha' ? String(r[k]).slice(0, 10) : String(r[k]).trim());
+        if (nuevo !== antes) campos[k] = nuevo;
+      });
+      const orig = this._urlsImg(r);
+      if (orig.length !== imgs.length || orig.some((u, i) => u !== imgs[i])) campos.imagen_url = imgs.length ? imgs.join(', ') : null;
+      if (!Object.keys(campos).length) { cerrar(false); return; }
+      const cli = 'cliente' in campos ? campos.cliente : r.cliente, op = 'op_texto' in campos ? campos.op_texto : r.op_texto;
+      if (!cli && !op) { alert('Deja al menos el cliente o la OP.'); return; }
+
+      b.disabled = true; b.textContent = 'Guardando…';
+      try {
+        const { error } = await DB._sb.from('reprocesos').update(campos).eq('id', id);
+        if (error) throw error;
+      } catch (e2) {
+        b.disabled = false; b.textContent = 'Guardar';
+        alert('No se pudo guardar: ' + (e2.message || e2));
+        return;
+      }
+      Object.assign(r, campos);
+      const quitar = subidas.filter(s => !imgs.includes(s.url)).map(s => s.ruta)
+        .concat(orig.filter(u => !imgs.includes(u)).map(u => this._rutaDe(u)).filter(Boolean));
+      if (quitar.length) Promise.resolve(DB._sb.storage.from(this._BUCKET).remove(quitar)).catch(() => {});
+      m.remove();
+      this._updateLabels();
+      this._draw();
+    });
   },
 
   // ── Nuevo reproceso: SIEMPRE por el formulario oficial ───────
@@ -553,6 +713,11 @@ const Reprocesos = {
 .rp-pick-item b{color:#8B1A1A}
 .rp-pick-item .rp-dim{font-size:12px}
 .rp-pick-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;font-size:12px}
+.rp-ed-tit{font-size:12px;font-weight:600;color:#6b645c;margin-bottom:6px}
+.rp-edfoto{position:relative;display:inline-block;width:84px;height:84px;border-radius:8px;overflow:hidden;border:1px solid #e3ddd4;background:#f0ece6;text-align:center;line-height:84px}
+.rp-edfoto img{width:100%;height:100%;object-fit:cover;display:block}
+.rp-edfoto-x{position:absolute;top:3px;right:3px;width:22px;height:22px;border-radius:50%;border:0;background:rgba(26,23,20,.8);color:#fff;font-size:12px;line-height:22px;padding:0;cursor:pointer}
+.rp-ed-add{display:flex;align-items:center;gap:10px;margin-top:8px}
 @media(max-width:560px){.rp-mb{grid-template-columns:1fr}}
 `;
     document.head.appendChild(st);
