@@ -5,63 +5,20 @@
 const Proyectos = {
   _collapsed: new Set(),
 
+  // Los tiempos promedio (por etapa, por parte y de reproceso) viven ahora en la pestaña Rendimiento.
+  // La lista de proyectos con tarjetas ya no existe: los proyectos se ven en la pestaña "Proyectos" (la tabla nueva).
   render({ ops, dbData }) {
-    const log = (dbData?.produccion || []).map(r => ({
-      name:         r.nombre_op,
-      project:      r.proyecto,
-      person:       r.persona,
-      completedDate: r.fecha_salida,
-      isReproceso:  r.es_reproceso,
-      daysInPlant:  r.dias_en_planta,
-    }));
-
-    const contratistas = Storage.getContratistas();
-    const body         = el('proyectos-body');
-
-    // Build tiempos lookup: { op_id: { etapa: record } }
-    const allTiempos = dbData?.tiempos || [];
-    const tiemposMap = {};
-    for (const t of allTiempos) {
-      if (!tiemposMap[t.op_id]) tiemposMap[t.op_id] = {};
-      tiemposMap[t.op_id][t.etapa] = t;
-    }
-
-    // Compute averages across all OPs
-    const avgMap = this._calcAverages(allTiempos);
-
-    if (!ops.length) {
-      body.innerHTML = '<div class="empty-state"><div class="empty-icon">📦</div><p>Sin OPs activos en planta.</p></div>';
-    } else {
-      const groups    = this._groupByProject(ops);
-      const allPartes  = dbData?.partes || [];
-      const partesAvg  = this._calcPartesAverages(allPartes);
-      const reproHtml  = this._renderReprocesos(ops);
-      body.innerHTML = `
-        <div class="asign-search-wrap">
-          <input type="search" id="proy-search" class="asign-search-input" placeholder="Buscar proyecto, número OP o nombre...">
-        </div>
-        ${Object.keys(avgMap).length ? this._renderAverages(avgMap, ops) : ''}
-        ${Object.keys(partesAvg).length ? this._renderPartesAverages(partesAvg, ops) : ''}
-        ${reproHtml}
-        ${[...groups.entries()].map(([proj, projOps]) =>
-          this._renderGroup(proj, projOps, contratistas, tiemposMap)
-        ).join('')}
-      `;
-      this._bindEvents(ops, contratistas);
-      this._bindAverages();
-      this._bindSearch();
-    }
-
-    // Completed table
-    const heading = el('completed-heading');
-    const table   = el('completed-table');
-    if (log.length) {
-      heading.style.display = '';
-      table.innerHTML = this._renderCompletedTable(log);
-    } else {
-      heading.style.display = 'none';
-      table.innerHTML = '';
-    }
+    const box = el('rendimiento-promedios');
+    if (!box) return;
+    ops = ops || [];
+    const avgMap    = this._calcAverages(dbData?.tiempos || []);
+    const partesAvg = this._calcPartesAverages(dbData?.partes || []);
+    box.innerHTML = `
+      ${Object.keys(avgMap).length ? this._renderAverages(avgMap, ops) : ''}
+      ${Object.keys(partesAvg).length ? this._renderPartesAverages(partesAvg, ops) : ''}
+      ${ops.length ? this._renderReprocesos(ops) : ''}
+    `;
+    this._bindAverages();
   },
 
   _groupByProject(ops) {
