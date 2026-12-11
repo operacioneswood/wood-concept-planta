@@ -308,6 +308,52 @@
   };
   PlantaAPI.markComplete = function (opId, nombre) { return PlantaAPI.setStatus(opId, nombre || 'BODEGA'); };
 
+  // ── Reprocesos: antes cambiaban el estado de la OP directo en ClickUp; ahora lo hacen en el portal ──
+  //    Al terminar un reproceso la OP regresa a su estado anterior; al reabrirlo vuelve a "reproceso".
+  //    (reprocesos.js se carga después de este archivo, por eso se parcha al terminar de cargar la página)
+  function parcharReprocesos() {
+    if (typeof Reprocesos === 'undefined' || Reprocesos._pfCu) return;
+    Reprocesos._pfCu = true;
+    let estados = null;
+    const leerEstados = async () => {
+      if (!estados) {
+        const sb = await meta();
+        const r = await sb.from('estados').select('clave, nombre, clickup_equivale').eq('aplica', 'op');
+        if (r.error) throw new Error(r.error.message);
+        estados = r.data || [];
+      }
+      return estados;
+    };
+    // Por clave, por nombre, o por cómo se llamaba en ClickUp (los reprocesos viejos guardan "en instalación", etc.)
+    const buscarEstado = async nombre => {
+      const n = normStr(nombre);
+      const es = await leerEstados();
+      return es.find(x => normStr(x.clave) === n || normStr(x.nombre) === n)
+        || es.find(x => (x.clickup_equivale || []).some(c => normStr(c) === n));
+    };
+    Reprocesos._cu = async function (metodo, path, cuerpo) {
+      const sb = await meta();
+      const es = await leerEstados();
+      if (/^list\//.test(path)) return { statuses: es.map(e => ({ status: String(e.nombre).toLowerCase() })) };
+      const m = /^task\/([^/?]+)/.exec(path);
+      if (!m) throw new Error('Fuente PORTAL: esa consulta de ClickUp no existe aquí.');
+      const id = decodeURIComponent(m[1]);
+      if (metodo === 'GET') {
+        const r = await sb.from('items').select('estado').eq('id', id).maybeSingle();
+        if (r.error || !r.data) throw new Error('El portal no tiene esa OP.');
+        return { status: { status: nombreEstado(r.data.estado).toLowerCase() }, list: { id: 'portal' } };
+      }
+      if (metodo === 'PUT' && cuerpo && cuerpo.status) {
+        const e = await buscarEstado(cuerpo.status);
+        if (!e) throw new Error('El portal no tiene el estado "' + cuerpo.status + '".');
+        await PlantaAPI.setStatus(id, e.clave);
+        return {};
+      }
+      throw new Error('Fuente PORTAL: operación no soportada.');
+    };
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', parcharReprocesos); else parcharReprocesos();
+
   // ── Barrita de abajo: indica la fuente y ayuda con las prácticas ──
   const hoy = () => new Date().toISOString().slice(0, 10);
 
