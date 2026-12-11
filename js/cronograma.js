@@ -17,6 +17,7 @@ const Cronograma = {
     this._fieldIds = fieldIds || {};
     this._dbData   = dbData;
     this._loadComments(dbData?.cronComentarios);
+    this._autoComentarioEmpaque(opsEmpaque);
     Reprocesos.refresh();   // mantiene al día el contador de reprocesos abiertos
     this._draw();
   },
@@ -31,7 +32,7 @@ const Cronograma = {
   // ── Comentarios compartidos (Supabase: cron_comentarios) ──────────────
   // Se guardan en la base de datos para que todos los equipos los vean. Si la
   // tabla no responde, se usa localStorage como respaldo (solo en ese equipo).
-  _LS:    { fabrica: 'wp_cron_comment_', pintura: 'wp_cron_pintura_comment_', empaque: 'wp_cron_empaque_comment_', javier: 'wp_cron_javier_', instalacion: 'wp_cron_inst_' },   // javier = '1' → la OP no sale en la impresión del cronograma de pintura
+  _LS:    { fabrica: 'wp_cron_comment_', pintura: 'wp_cron_pintura_comment_', empaque: 'wp_cron_empaque_comment_', javier: 'wp_cron_javier_', instalacion: 'wp_cron_inst_', empaqueauto: 'wp_cron_empaque_auto_' },   // javier = '1' → la OP no sale en la impresión del cronograma de pintura
   _cmt:   {},      // 'tipo|opId' → texto
   _cmtOk: false,   // true cuando la tabla compartida está disponible
   _cmtT:  {},      // temporizadores de guardado pendientes
@@ -81,6 +82,19 @@ const Cronograma = {
       try { await DB.setCronComentario(opId, tipo, val); }
       catch (e) { console.warn('[Cronograma] comentario no guardado en la base de datos:', e.message); local(); }
     }, 500);
+  },
+
+  // Cuando una OP pasa a Empaque, su comentario del Cronograma de Fábrica queda en "Empaque".
+  // Solo si estaba vacío y solo una vez por OP (marca 'empaqueauto'), para no pisar lo que el equipo escriba después.
+  _autoComentarioEmpaque(opsEmpaque) {
+    try {
+      for (const op of (opsEmpaque || [])) {
+        if (!op || !op.id) continue;
+        if (this._cmtGet('empaqueauto', op.id)) continue;
+        this._cmtSet('empaqueauto', op.id, '1');
+        if (!this._cmtGet('fabrica', op.id)) this._cmtSet('fabrica', op.id, 'Empaque');
+      }
+    } catch (e) { console.warn('[Cronograma] comentario automático de Empaque:', e.message); }
   },
 
   _shiftsBannerHtml() {
