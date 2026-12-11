@@ -120,7 +120,7 @@
           if (ev === 'SIGNED_IN' && P.pendienteSesion) { P.pendienteSesion = false; if (typeof App !== 'undefined') App._sync({ force: true }); }
         });
       }
-      throw new Error('Fuente PORTAL: entra a la pestaña "Bitácora", inicia sesión con Google y toca ↻.');
+      throw new Error('Fuente PORTAL: entra a la pestaña "Proyectos", inicia sesión con Google y toca ↻.');
     }
     P.sb = sb;
     return sb;
