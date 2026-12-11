@@ -18,6 +18,7 @@ const Cronograma = {
     this._dbData   = dbData;
     this._loadComments(dbData?.cronComentarios);
     this._autoComentarioEmpaque(opsEmpaque);
+    this._autoFechaEmpaque(opsEmpaque);
     Reprocesos.refresh();   // mantiene al día el contador de reprocesos abiertos
     this._draw();
   },
@@ -95,6 +96,25 @@ const Cronograma = {
         if (!this._cmtGet('fabrica', op.id)) this._cmtSet('fabrica', op.id, 'Empaque');
       }
     } catch (e) { console.warn('[Cronograma] comentario automático de Empaque:', e.message); }
+  },
+
+  // Una OP en Empaque ya salió de fábrica: se le quita la fecha límite (también en ClickUp / portal).
+  // Una sola vez por OP (marca 'empaquefecha'); si falla, no se marca y se reintenta en la próxima carga.
+  async _autoFechaEmpaque(opsEmpaque) {
+    if (this._fechaEmpBusy) return;
+    this._fechaEmpBusy = true;
+    let hubo = false;
+    try {
+      for (const op of (opsEmpaque || [])) {
+        if (!op || !op.id || this._cmtGet('empaquefecha', op.id)) continue;
+        if (op.salidaFabrica) {
+          try { await PlantaAPI.clearDueDate(op.id); op.salidaFabrica = null; hubo = true; }
+          catch (e) { console.warn('[Cronograma] no se pudo quitar la fecha límite de', op.noOp || op.id, e.message); continue; }
+        }
+        this._cmtSet('empaquefecha', op.id, '1');
+      }
+    } finally { this._fechaEmpBusy = false; }
+    if (hubo) this._draw();
   },
 
   _shiftsBannerHtml() {
