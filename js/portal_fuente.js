@@ -353,6 +353,108 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', parcharReprocesos); else parcharReprocesos();
 
+  // ── 🔔 Actualizaciones: con la Bitácora, el resumen sale de su historial de estados (no le pregunta a ClickUp) ──
+  //    (novedades.js se carga después de este archivo, por eso se parcha al terminar de cargar la página)
+  function parcharNovedades() {
+    if (typeof Novedades === 'undefined' || Novedades._pf) return;
+    Novedades._pf = true;
+
+    // En Planta, todos los pasos de instalación cuentan como "en instalación"
+    const INST = new Set(['sin comenzar', 'en proceso', 'retoques', 'en reparacion', 'enviado a instalacion', 'instalaciones']);
+    const llave = v => { const n = normStr(v || ''); return INST.has(n) ? 'en instalacion' : n; };
+
+    async function eventos(sb, filtro) {
+      const out = [];
+      let ult = 0;
+      for (;;) {
+        let q = sb.from('actividad').select('id,item_id,antes,despues,creado_en').eq('tipo', 'estado').gt('id', ult);
+        const r = await filtro(q).order('id').limit(1000);
+        if (r.error) throw new Error('La Bitácora no entregó el historial de estados: ' + r.error.message);
+        out.push(...r.data);
+        if (r.data.length < 1000) return out;
+        ult = r.data[r.data.length - 1].id;
+      }
+    }
+    async function items(sb, ids) {
+      const out = [];
+      for (let i = 0; i < ids.length; i += 100) {
+        const r = await sb.from('items').select('id,tipo,padre_id,nombre,valores,origen,unido_a').in('id', ids.slice(i, i + 100));
+        if (r.error) throw new Error('La Bitácora no entregó las OPs: ' + r.error.message);
+        out.push(...r.data);
+      }
+      return out;
+    }
+
+    async function leer({ from, to }) {
+      const sb = await meta();
+      const delPeriodo = await eventos(sb, q => q.gte('creado_en', from.toISOString()).lte('creado_en', to.toISOString()));
+      const tocados = [...new Set(delPeriodo.map(e => e.item_id))];
+      if (!tocados.length) return [];
+      const ops = (await items(sb, tocados)).filter(o => o.tipo === 'op' && !o.unido_a && !(o.origen === 'portal' && /PR[ÁA]CTICA/i.test(o.nombre || '')));
+      if (!ops.length) return [];
+      const ids = ops.map(o => o.id);
+      const historia = [];
+      for (let i = 0; i < ids.length; i += 100) historia.push(...await eventos(sb, q => q.in('item_id', ids.slice(i, i + 100))));
+      const de = new Map();
+      for (const e of historia) {
+        const ts = new Date(e.creado_en).getTime();
+        if (!e.despues || !(ts > 0)) continue;
+        if (!de.has(e.item_id)) de.set(e.item_id, []);
+        de.get(e.item_id).push({ id: e.id, ts, antes: e.antes, despues: e.despues });
+      }
+      const padres = [...new Set(ops.map(o => o.padre_id).filter(Boolean))];
+      const proyecto = new Map((await items(sb, padres)).map(p => [p.id, p.nombre || '']));
+
+      const desdeMs = from.getTime(), hastaMs = to.getTime();
+      const out = [];
+      for (const o of ops) {
+        const evs = (de.get(o.id) || []).sort((a, b) => a.ts - b.ts || a.id - b.id);
+        // Última vez que la OP entró a cada etapa (igual que contaba ClickUp)
+        const ultima = new Map();
+        let previa = null;
+        for (const e of evs) {
+          const k = llave(e.despues);
+          if (k !== previa) ultima.set(k, { k, ts: e.ts, antes: e.antes });
+          previa = k;
+        }
+        const regs = [...ultima.values()].sort((a, b) => a.ts - b.ts);
+        const lista = [];
+        for (const r of regs) {
+          const et = Novedades.ETAPAS[r.k];
+          if (!et || r.ts < desdeMs || r.ts > hastaMs) continue;
+          lista.push({ ts: new Date(r.ts), label: et.label, icon: et.icon, grupo: et.grupo, previo: r.antes ? Novedades._etq(llave(r.antes)) : null });
+        }
+        if (!lista.length) continue;
+        const v = o.valores || {};
+        out.push({
+          op: { id: o.id, name: (o.nombre || '').trim(), noOp: v.no_op !== undefined && v.no_op !== null ? String(v.no_op).trim() : '' },
+          proj: proyecto.get(o.padre_id) || '(Sin proyecto)',
+          eventos: lista,
+        });
+      }
+      return out;
+    }
+
+    const deClickUp = Novedades._leerClickUp;
+    Novedades._leerDeClickUp = deClickUp;
+    Novedades._leerClickUp = async function (rango) {
+      return (await enPortal()) ? leer(rango) : deClickUp.call(this, rango);
+    };
+    // Los textos dicen de dónde salió
+    const textos = h => (fuente === 'portal'
+      ? h.replace(/Consultando ClickUp…/g, 'Consultando la Bitácora…').replace(/historial de estados de ClickUp/g, 'historial de estados de la Bitácora')
+      : h);
+    const docHtml = Novedades._docHtml;
+    Novedades._docHtml = function (data) { return textos(docHtml.call(this, data)); };
+    const build = Novedades._build;
+    Novedades._build = function () {
+      build.call(this);
+      const n = document.querySelector('#nv-overlay .nv-nota');
+      if (n) n.textContent = textos(n.textContent);
+    };
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', parcharNovedades); else parcharNovedades();
+
   // Si Planta ya estaba refrescando, se espera a que termine y se vuelve a refrescar (si no, quedaría con datos viejos)
   const sincronizar = async () => {
     try { PlantaAPI.clearCache(); } catch (e) { /* nada */ }
