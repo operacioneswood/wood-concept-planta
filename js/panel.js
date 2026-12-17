@@ -191,55 +191,20 @@ const Panel = {
         })
         .join('');
 
-      const finBtns = stageInfos
-        .filter(s => s.stageId)
-        .map(s => `
-          <button class="panel-btn-fin"
-            data-op="${esc(op.id)}"${op2Attr}
-            data-person="${esc(name)}"
-            data-stage="${esc(s.stageId)}">■ Fin${stageInfos.length > 1 ? ' ' + esc(s.stageLabel) : ''}</button>
-        `).join('');
-
-      const cerrarBtns = stageInfos
-        .filter(s => s.showCerrar)
-        .map(s => `
-          <button class="panel-btn-cerrar"
-            data-op="${esc(op.id)}"${op2Attr}
-            data-stage="${esc(s.stageId)}"
-            data-fieldid="${esc(s.fieldId)}"
-            data-datekey="${esc(s.finKey)}">✓ Cerrar${stageInfos.length > 1 ? ' ' + esc(s.stageLabel) : ''}</button>
-        `).join('');
-
-      const avanzarBtns = stageInfos
-        .filter(s => s.canAdvance)
-        .map(s => `
-          <button class="panel-btn-avanzar"
-            data-op="${esc(op.id)}"${op2Attr}
-            data-stage="${esc(s.nextStage)}"
-            data-iniciokey="${esc(s.nextInicioKey || '')}"
-            data-newstatus="${esc(s.nextStatusRaw || '')}"
-            data-iscontratista="${s.nextIsContratista ? '1' : '0'}"
-            data-person="${esc(s.nextPersonName)}"
-            title="Avanzar a ${esc(STAGE_LABELS[s.nextStage])} sin cerrar ${esc(s.stageLabel)} — puedes cerrarla después"
-            >⏭ Avanzar a ${esc(STAGE_LABELS[s.nextStage])}</button>
-        `).join('');
+      const varias = personAssigns.length > 1;
+      const botones = personAssigns.map(a => {
+        const etapa = a.stage || '_';
+        const atr = `data-op="${esc(op.id)}"${op2Attr} data-person="${esc(name)}" data-stage="${esc(a.stage || '')}"`;
+        const p = Etapas.plan(op, name, etapa);
+        const deQue = varias && etapa !== '_' ? ' ' + esc(Etapas.nombre(etapa)) : '';
+        return (etapa !== '_' ? `<button class="panel-btn-avanzar" ${atr}>⏭ Avanzar${p.mueve ? ' a ' + esc(Etapas.nombre(p.destino)) : deQue}</button>` : '')
+          + `<button class="panel-btn-fin panel-btn-quitar" ${atr} title="Borrar la asignación (se asignó por error)">✕${deQue}</button>`;
+      }).join('');
 
       // ── Reproceso pill + buttons ────────────────────────────────
-      const hasReproAssign  = personAssigns.some(a => a.stage === 'reproceso');
-      const reproFinFieldId = hasReproAssign ? (this._fieldIds['finReproceso'] || '') : '';
-      const reproOpen       = hasReproAssign && op.inicioReproceso && !op.finReproceso;
-      const reproPill       = hasReproAssign
+      const reproPill = personAssigns.some(a => a.stage === 'reproceso')
         ? `<span class="stage-pill-sm stage-pill-repro">⚠ Reproceso</span>`
         : '';
-      const reproBtns = hasReproAssign ? `
-        <button class="panel-btn-fin"
-          data-op="${esc(op.id)}"${op2Attr} data-person="${esc(name)}" data-stage="reproceso">■ Fin</button>
-        ${reproOpen && reproFinFieldId ? `
-          <button class="panel-btn-fin-repro"
-            data-op="${esc(op.id)}"${op2Attr} data-person="${esc(name)}"
-            data-fieldid="${esc(reproFinFieldId)}">✓ Fin Reproceso</button>
-        ` : ''}
-      ` : '';
 
       const isFirst = idx === 0;
       const isLast  = idx === orderedGroups.length - 1;
@@ -260,10 +225,7 @@ const Panel = {
           ${pills}${reproPill}${op.extra ? '<span class="badge-extra-sm">⭐ Extra</span>' : ''}
           ${this._renderPartes(op.id, name, stageInfos)}
           <div class="panel-task-actions">
-            ${finBtns}
-            ${cerrarBtns}
-            ${avanzarBtns}
-            ${reproBtns}
+            ${botones}
           </div>
         </div>
       `;
@@ -478,145 +440,24 @@ const Panel = {
     });
   },
 
-  // ── Fin / Cerrar actions ─────────────────────────────────
+  // ── ⏭ Avanzar y ✕ ────────────────────────────────────────
   _bindActions() {
-    // ■ Fin — logs historial, removes assignment for that specific stage
-    document.querySelectorAll('.panel-btn-fin').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const opId   = btn.dataset.op;
-        const opId2  = btn.dataset.op2 || null;
-        const ids    = [opId, opId2].filter(Boolean);
-        const person = btn.dataset.person;
-        const stage  = btn.dataset.stage;
-
-        const orig = btn.textContent;
-        btn.textContent = '...'; btn.disabled = true;
-
-        try {
-          const today      = todayIso();
-          const inicioKey  = STAGE_INICIO[stage];
-
-          for (const id of ids) {
-            const op          = App._data?.ops.find(o => o.id === id);
-            const fechaInicio = op?.[inicioKey] ? op[inicioKey].toISOString().slice(0, 10) : null;
-
-            // Grab sub-processes from assignment before it's removed
-            const assignRow   = App._dbData.asignaciones.find(a => a.op_id === id && a.persona === person && a.etapa === stage);
-            const subprocesos = assignRow?.subprocesos || '';
-
-            const histEntry = {
-              op_id: id, etapa: stage, persona: person,
-              fecha_inicio: fechaInicio, fecha_fin: today,
-              es_reproceso: stage === 'reproceso', comentario: '', subprocesos,
-            };
-            App._dbData.historial = (App._dbData.historial || []).filter(
-              h => !(h.op_id === id && h.etapa === stage && h.persona === person)
-            );
-            App._dbData.historial.unshift(histEntry);
-            DB.upsertHistorial(histEntry).catch(e => console.warn('[Panel] historial:', e.message));
-
-            App._dbData.asignaciones = App._dbData.asignaciones.filter(
-              a => !(a.op_id === id && a.persona === person && a.etapa === stage)
-            );
-            DB.removeAsignacion(id, person, stage).catch(e => console.warn('[Panel] remove:', e.message));
+    const enPanel = (selector, accion) => {
+      document.querySelectorAll('#panel-body ' + selector).forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const ids = [btn.dataset.op, btn.dataset.op2].filter(Boolean);
+          btn.disabled = true;
+          try {
+            if (await accion(ids, btn.dataset.person, btn.dataset.stage)) Etapas.pintarTodo();
+            else btn.disabled = false;
+          } catch (e) {
+            alert('No se pudo: ' + e.message);
+            Etapas.pintarTodo();
           }
-
-          App.renderPanel();
-          Proyectos.render({ ...App._data, dbData: App._dbData });
-          Asignacion._rerender();
-        } catch (e) {
-          alert('Error: ' + e.message);
-          btn.textContent = orig; btn.disabled = false;
-        }
+        });
       });
-    });
-
-    // ✓ Fin Reproceso — sets finReproceso in ClickUp + removes assignment
-    document.querySelectorAll('.panel-btn-fin-repro').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const opId    = btn.dataset.op;
-        const opId2   = btn.dataset.op2 || null;
-        const ids     = [opId, opId2].filter(Boolean);
-        const person  = btn.dataset.person;
-        const fieldId = btn.dataset.fieldid;
-
-        if (!confirm('¿Confirmar fin de Reproceso?\nEsto le pone la fecha de fin y quita la asignación.')) return;
-
-        const orig = btn.textContent;
-        btn.textContent = '...'; btn.disabled = true;
-
-        try {
-          await Promise.all(ids.map(id => PlantaAPI.setField(id, fieldId, Date.now())));
-          for (const id of ids) {
-            const op = App._data?.ops.find(o => o.id === id);
-            if (op) op.finReproceso = new Date();
-            App._dbData.asignaciones = App._dbData.asignaciones.filter(
-              a => !(a.op_id === id && a.persona === person && a.etapa === 'reproceso')
-            );
-            DB.removeAsignacion(id, person, 'reproceso').catch(e => console.warn('[Panel] repro remove:', e.message));
-          }
-          PlantaAPI.clearCache();
-
-          App.renderPanel();
-          Proyectos.render({ ...App._data, dbData: App._dbData });
-          Asignacion._rerender();
-        } catch (e) {
-          alert('Error: ' + e.message);
-          btn.textContent = orig; btn.disabled = false;
-        }
-      });
-    });
-
-    // ✓ Cerrar etapa — sets ClickUp fin date
-    document.querySelectorAll('.panel-btn-cerrar').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const opId   = btn.dataset.op;
-        const opId2  = btn.dataset.op2 || null;
-        const ids    = [opId, opId2].filter(Boolean);
-        const stage  = btn.dataset.stage;
-        const fieldId = btn.dataset.fieldid;
-        const dateKey = btn.dataset.datekey;
-        const label  = STAGE_LABELS[stage] || stage;
-
-        if (!confirm(`¿Ponerle fecha de fin hoy a ${label}?\nEl plano no cambia de etapa: para eso está Avanzar.`)) return;
-
-        const orig = btn.textContent;
-        btn.textContent = '...'; btn.disabled = true;
-
-        try {
-          await Promise.all(ids.map(id => PlantaAPI.setField(id, fieldId, Date.now())));
-          for (const id of ids) {
-            const op = App._data?.ops.find(o => o.id === id);
-            if (op) op[dateKey] = new Date();
-          }
-          PlantaAPI.clearCache();
-          App.renderPanel();
-          Proyectos.render({ ...App._data, dbData: App._dbData });
-          Asignacion._rerender();
-        } catch (e) {
-          alert('Error al cerrar etapa: ' + e.message);
-          btn.textContent = orig; btn.disabled = false;
-        }
-      });
-    });
-
-    // ⏭ Avanzar: cambia el estado a la etapa siguiente, sin cerrar la actual
-    document.querySelectorAll('.panel-btn-avanzar').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const ids  = [btn.dataset.op, btn.dataset.op2].filter(Boolean);
-        const orig = btn.textContent;
-        btn.textContent = '...'; btn.disabled = true;
-        try {
-          await Etapas.avanzar(ids, btn.dataset.stage, btn.dataset.person || '', this._fieldIds);
-          PlantaAPI.clearCache();
-          App.renderPanel();
-          Proyectos.render({ ...App._data, dbData: App._dbData });
-          Asignacion._rerender();
-        } catch (e) {
-          alert('No se pudo avanzar: ' + e.message);
-          btn.textContent = orig; btn.disabled = false;
-        }
-      });
-    });
+    };
+    enPanel('.panel-btn-avanzar', (ids, p, e) => Etapas.terminar(ids, p, e, this._fieldIds));
+    enPanel('.panel-btn-quitar',  (ids, p, e) => Etapas.borrar(ids, p, e));
   },
 };
