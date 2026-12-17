@@ -149,7 +149,7 @@ const Panel = {
         const stageStarted = inicioKey && op[inicioKey];
         const stageClosed  = finKey && op[finKey];
         const fieldId      = finKey ? (this._fieldIds[finKey] || '') : '';
-        const showCerrar   = stageStarted && !stageClosed && fieldId;
+        const showCerrar   = !stageClosed && fieldId && (stageStarted || STATUS_TO_STAGE[normStr(op.status || '')] === stageId);
 
         // Next stage — lets the user advance without being forced to close the current one first
         const opAssigns  = assignments[op.id] || [];
@@ -169,7 +169,7 @@ const Panel = {
         // Available regardless of whether the current stage has started — lets
         // the user skip a stage entirely instead of just advancing past an
         // already-open one.
-        const canAdvance = nextStage && nextInicioKey && !op[nextInicioKey];
+        const canAdvance = !!nextStage && Etapas.puede(op, nextStage);
 
         // Sub-process labels for this stage
         const subsList   = (a.subprocesos || '').split(',').filter(Boolean);
@@ -540,7 +540,7 @@ const Panel = {
         const person  = btn.dataset.person;
         const fieldId = btn.dataset.fieldid;
 
-        if (!confirm('¿Confirmar fin de Reproceso?\nEsto marcará la fecha en ClickUp y eliminará la asignación.')) return;
+        if (!confirm('¿Confirmar fin de Reproceso?\nEsto le pone la fecha de fin y quita la asignación.')) return;
 
         const orig = btn.textContent;
         btn.textContent = '...'; btn.disabled = true;
@@ -578,7 +578,7 @@ const Panel = {
         const dateKey = btn.dataset.datekey;
         const label  = STAGE_LABELS[stage] || stage;
 
-        if (!confirm(`¿Confirmar cierre de ${label}?\nEsto marcará la fecha de fin en ClickUp.`)) return;
+        if (!confirm(`¿Ponerle fecha de fin hoy a ${label}?\nEl plano no cambia de etapa: para eso está Avanzar.`)) return;
 
         const orig = btn.textContent;
         btn.textContent = '...'; btn.disabled = true;
@@ -600,74 +600,20 @@ const Panel = {
       });
     });
 
-    // ⏭ Avanzar a la siguiente etapa — sin cerrar la actual
+    // ⏭ Avanzar: cambia el estado a la etapa siguiente, sin cerrar la actual
     document.querySelectorAll('.panel-btn-avanzar').forEach(btn => {
       btn.addEventListener('click', async () => {
-        const opId    = btn.dataset.op;
-        const opId2   = btn.dataset.op2 || null;
-        const ids     = [opId, opId2].filter(Boolean);
-        const stage   = btn.dataset.stage;
-        const dateKey = btn.dataset.iniciokey;
-        const fieldId = this._fieldIds[dateKey] || '';
-        const op      = App._data?.ops.find(o => o.id === opId);
-
-        if (!fieldId) { alert('Campo de inicio no encontrado en ClickUp'); return; }
-        if (op?.[dateKey]) { return; }
-
+        const ids  = [btn.dataset.op, btn.dataset.op2].filter(Boolean);
         const orig = btn.textContent;
         btn.textContent = '...'; btn.disabled = true;
-
         try {
-          await Promise.all(ids.map(id => PlantaAPI.setField(id, fieldId, Date.now())));
-          for (const id of ids) {
-            const o = App._data?.ops.find(x => x.id === id);
-            if (o) o[dateKey] = new Date();
-          }
-
-          // For contratistas doing ebanistería, also fill the Ebanista dropdown
-          if (btn.dataset.iscontratista === '1' && stage === 'ebanisteria') {
-            const personName   = btn.dataset.person || '';
-            const ebanistaOpts = this._fieldIds?.ebanistaOpts || {};
-            const optId = ebanistaOpts[normStr(personName)];
-            if (optId && this._fieldIds?.ebanista) {
-              await Promise.all(ids.map(id => PlantaAPI.setField(id, this._fieldIds.ebanista, optId).catch(e =>
-                console.warn('[Panel] No se pudo asignar ebanista dropdown:', e.message)
-              )));
-            }
-          }
-          // Advancing into Pintura with a known painter — fill the Pintor dropdown
-          if (stage === 'pintura') {
-            const personName = btn.dataset.person || '';
-            const pintorOpts  = this._fieldIds?.pintorOpts || {};
-            const optId = pintorOpts[normStr(personName)];
-            if (optId && this._fieldIds?.pintor) {
-              await Promise.all(ids.map(id => PlantaAPI.setField(id, this._fieldIds.pintor, optId).catch(e =>
-                console.warn('[Panel] No se pudo asignar pintor dropdown:', e.message)
-              )));
-              for (const id of ids) {
-                const o = App._data?.ops.find(x => x.id === id);
-                if (o) o.pintor = personName;
-              }
-            }
-          }
-          // ⏭ Avanzar also moves the ClickUp task's actual status forward
-          const newStatus = btn.dataset.newstatus;
-          if (newStatus) {
-            await Promise.all(ids.map(id => PlantaAPI.setStatus(id, newStatus).catch(e =>
-              console.warn('[Panel] No se pudo actualizar el estado en ClickUp:', e.message)
-            )));
-            for (const id of ids) {
-              const o = App._data?.ops.find(x => x.id === id);
-              if (o) { o.statusRaw = newStatus; o.status = normStr(newStatus); }
-            }
-          }
-
+          await Etapas.avanzar(ids, btn.dataset.stage, btn.dataset.person || '', this._fieldIds);
           PlantaAPI.clearCache();
           App.renderPanel();
           Proyectos.render({ ...App._data, dbData: App._dbData });
           Asignacion._rerender();
         } catch (e) {
-          alert('Error al avanzar etapa: ' + e.message);
+          alert('No se pudo avanzar: ' + e.message);
           btn.textContent = orig; btn.disabled = false;
         }
       });
