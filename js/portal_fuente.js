@@ -101,7 +101,18 @@
       }
     }
     usar('clickup');
-    return CU.fetchOPs.call(this, opts);
+    try { return await CU.fetchOPs.call(this, opts); }
+    catch (e) {
+      // ClickUp rechazó la conexión: si la persona entró con su cuenta, se lee y se guarda en la Bitácora
+      if (!/ClickUp 40[13]/.test(String(e && e.message))) throw e;
+      const sb = typeof VistaProyectos !== 'undefined' ? VistaProyectos.sb : null;
+      const s = sb ? await sb.auth.getSession() : null;
+      if (!s || !s.data || !s.data.session) throw e;
+      console.warn('[Bitácora] ClickUp no dejó entrar, se lee la Bitácora:', e.message);
+      decision = Promise.resolve('portal');
+      usar('portal');
+      return leerPortal.call(this, opts);
+    }
   };
   // Los campos se mandan según de dónde vino su id; estados y fecha límite, según lo que se está leyendo
   ['setField', 'removeField'].forEach(n => {
