@@ -5,8 +5,79 @@
 // Etapas de fábrica ↔ estado de la OP. Lo usan Asignación, el Panel y el reloj de Tiempos.
 // Regla: el estado solo se mueve hacia adelante. Una fecha vieja se guarda, pero no devuelve la OP.
 const Etapas = {
-  ESTADO:   { corte: 'corte', enchape: 'enchape', ebanisteria: 'en ebanistería', pintura: 'en pintura' },
-  DE_ETAPA: { corte: 70, enchape: 80, ebanisteria: 90, pintura: 100 },
+  ESTADO:   { corte: 'corte', enchape: 'enchape', ebanisteria: 'en ebanistería', pintura: 'en pintura', empaque: 'empaque' },
+  DE_ETAPA: { corte: 70, enchape: 80, ebanisteria: 90, pintura: 100, empaque: 110 },
+  DESTINO:  { corte: 'enchape', enchape: 'ebanisteria', ebanisteria: 'pintura', pintura: 'empaque' },
+  nombre(e) { return STAGE_LABELS[e] || ({ empaque: 'Empaque', reproceso: 'Reproceso', instalacion: 'Instalación' })[e] || e; },
+  // Qué pasa si esta persona avanza: el plano cambia de etapa solo cuando avanza la última persona de su etapa
+  plan(op, persona, etapa) {
+    const enEtapa = (App.buildAssignments(App._dbData)[op?.id] || []).filter(a => a.stage === etapa);
+    const otros = enEtapa.filter(a => a.person !== persona).map(a => a.person);
+    const destino = this.DESTINO[etapa] || null;
+    return { otros, destino, mueve: !otros.length && !!destino && this.puede(op, destino) };
+  },
+  // ⏭ Avanzar: la persona termina (se le cuenta en Rendimiento) y, si era la última de su etapa, el plano pasa a la siguiente
+  async terminar(ids, persona, etapa, fieldIds) {
+    if (!etapa || etapa === '_') { alert('Esta asignación no tiene etapa. Bórrala con la ✕ y vuelve a asignar eligiendo la etapa.'); return false; }
+    const op0 = this.op(ids[0]);
+    if (!op0) { alert('No encontré este plano. Recarga la página.'); return false; }
+    const p0 = this.plan(op0, persona, etapa);
+    const sigue = p0.mueve ? 'El plano pasa a ' + this.nombre(p0.destino) + '.'
+      : p0.otros.length ? 'El plano se queda donde está, porque todavía está ' + p0.otros.join(', ') + '.'
+      : 'El plano se queda donde está.';
+    if (!confirm(persona + ' termina ' + this.nombre(etapa) + ' en ' + (op0.noOp || op0.name) + ' y se le cuenta en su rendimiento.\n' + sigue)) return false;
+    const roles = App.buildPersonasMap(App._dbData);
+    const contratista = roles[persona] === 'contratista' || CONTRATISTAS_CONOCIDOS.has(persona.toLowerCase());
+    for (const id of ids) {
+      const op = this.op(id);
+      const fila = (App._dbData.asignaciones || []).find(a => a.op_id === id && a.persona === persona && (STAGE_ALIASES[a.etapa] || a.etapa) === etapa);
+      if (op) {
+        const p = this.plan(op, persona, etapa);
+        const poner = async k => {
+          if (!fieldIds?.[k] || op[k]) return;
+          await PlantaAPI.setField(id, fieldIds[k], Date.now());
+          op[k] = new Date();
+        };
+        if (p.mueve) {
+          const llaves = etapa !== 'ebanisteria' ? [STAGE_FIN[etapa]] : (contratista ? ['finEbanisteria'] : ['finArmado', 'finEbanisteria']);
+          const espera = (App.buildAssignments(App._dbData)[id] || []).find(a => a.stage === p.destino);
+          for (const k of llaves) await poner(k);
+          await this.avanzar([id], p.destino, espera ? espera.person : '', fieldIds);
+        } else if (etapa === 'reproceso' && !p.otros.length && op.inicioReproceso) {
+          await poner('finReproceso');
+        }
+      }
+      const llaveInicio = STAGE_INICIO[etapa];
+      const inicio = op?.[llaveInicio] || (etapa === 'ebanisteria' ? op?.inicioEbanisteria : null);
+      const registro = {
+        op_id: id, etapa, persona,
+        fecha_inicio: inicio ? inicio.toISOString().slice(0, 10) : (fila?.fecha_asignacion || null),
+        fecha_fin: todayIso(), es_reproceso: etapa === 'reproceso',
+        comentario: fila?.comentario || '', subprocesos: fila?.subprocesos || '',
+      };
+      await DB.upsertHistorial(registro);   // primero se le cuenta; si esto falla, la asignación se queda
+      App._dbData.historial = [registro, ...(App._dbData.historial || []).filter(h => !(h.op_id === id && h.etapa === etapa && h.persona === persona))];
+      await DB.removeAsignacion(id, persona, fila ? fila.etapa : etapa);
+      App._dbData.asignaciones = App._dbData.asignaciones.filter(a => !(a.op_id === id && a.persona === persona && (STAGE_ALIASES[a.etapa] || a.etapa) === etapa));
+    }
+    return true;
+  },
+  // ✕: se asignó por error. Solo se borra la asignación.
+  async borrar(ids, persona, etapa) {
+    if (!confirm('¿Borrar la asignación de ' + persona + '?\nÚsalo si se asignó por error: no se le cuenta nada y el plano se queda como está.')) return false;
+    for (const id of ids) {
+      const fila = (App._dbData.asignaciones || []).find(a => a.op_id === id && a.persona === persona && (STAGE_ALIASES[a.etapa] || a.etapa) === (etapa || '_'));
+      await DB.removeAsignacion(id, persona, fila ? fila.etapa : (etapa || null));
+      App._dbData.asignaciones = App._dbData.asignaciones.filter(a => !(a.op_id === id && a.persona === persona && (STAGE_ALIASES[a.etapa] || a.etapa) === (etapa || '_')));
+    }
+    return true;
+  },
+  pintarTodo() {
+    PlantaAPI.clearCache();
+    App.renderPanel();
+    Proyectos.render({ ...App._data, dbData: App._dbData });
+    Asignacion._rerender();
+  },
   ORDEN:    { 'enviado a fabrica': 60, 'fabrica': 60, 'corte': 70, 'enchape': 80, 'pendiente chapilla': 85, 'ebanisteria': 90, 'en ebanisteria': 90, 'pintura': 100, 'en pintura': 100 },
   op(id) {
     const d = App._data || {};
@@ -221,7 +292,9 @@ const ops = [...(activeOps || []), ...(opsEmpaque || [])];
     const nextPersonName = nextAssign?.person || '';
     const nextIsContratista  = personasMap[nextPersonName] === 'contratista'
       || CONTRATISTAS_CONOCIDOS.has(nextPersonName.toLowerCase());
-    const canAdvance = !!nextStage && Etapas.puede(op, nextStage);
+    // Si hay alguien asignado en la etapa actual, se avanza desde su recuadro
+    const etapaActual = Etapas.actual(op);
+    const canAdvance = !!nextStage && Etapas.puede(op, nextStage) && !opAssigns.some(a => a.stage === etapaActual);
 
     const personOpts = ebanistas.map(n =>
       `<option value="${esc(n)}">${esc(n)}</option>`
@@ -285,8 +358,8 @@ const ops = [...(activeOps || []), ...(opsEmpaque || [])];
             value="${esc(a.comentario || '')}" placeholder="Qué hizo...">
           <div class="chip-footer-row">
             <button class="btn-add-chip-parte">+ Parte</button>
-            <button class="btn-chip-fin"    data-op="${esc(op.id)}" data-op2="${esc(linkedOp?.id || '')}" data-person="${esc(a.person)}" data-stage="${esc(a.stage || '')}">■ Fin</button>
-            <button class="btn-chip-remove" data-op="${esc(op.id)}" data-op2="${esc(linkedOp?.id || '')}" data-person="${esc(a.person)}" data-stage="${esc(a.stage || '')}">✕</button>
+            ${a.stage && a.stage !== '_' ? (() => { const p = Etapas.plan(op, a.person, a.stage); return `<button class="btn-stage-inicio btn-sm btn-avanzar-etapa btn-chip-avanzar" data-op="${esc(op.id)}" data-op2="${esc(linkedOp?.id || '')}" data-person="${esc(a.person)}" data-stage="${esc(a.stage)}">⏭ Avanzar${p.mueve ? ' a ' + esc(Etapas.nombre(p.destino)) : ''}</button>`; })() : ''}
+            <button class="btn-chip-remove" title="Borrar la asignación (se asignó por error)" data-op="${esc(op.id)}" data-op2="${esc(linkedOp?.id || '')}" data-person="${esc(a.person)}" data-stage="${esc(a.stage || '')}">✕</button>
           </div>
         </div>
       `;
@@ -334,20 +407,6 @@ const ops = [...(activeOps || []), ...(opsEmpaque || [])];
               : (stage
                   ? `<span class="stage-pill-sm" style="color:${STAGE_COLORS[stage]}">${esc(STAGE_LABELS[stage])}</span>`
                   : '<span class="muted-txt">—</span>')}
-            ${(() => {
-              if (!stage || !finKey) return '';
-              const fieldId  = this._fieldIds[finKey] || '';
-              const stageOpen = !op[finKey] && ((inicioKey && op[inicioKey]) || STATUS_TO_STAGE[normStr(op.status || '')] === stage);
-              if (!stageOpen || !fieldId) return '';
-              return `<button class="btn-cerrar-etapa btn-sm"
-                data-op="${esc(op.id)}"${op2Attr}
-                data-stage="${esc(stage)}"
-                data-fieldid="${esc(fieldId)}"
-                data-datekey="${esc(finKey)}"
-                title="Ponerle fecha de fin a ${esc(STAGE_LABELS[stage])}">
-                ✓ Cerrar ${esc(STAGE_LABELS[stage])}
-              </button>`;
-            })()}
             ${canAdvance ? `
               <button class="btn-stage-inicio btn-sm btn-avanzar-etapa"
                 data-op="${esc(op.id)}"${op2Attr}
@@ -615,114 +674,27 @@ const ops = [...(activeOps || []), ...(opsEmpaque || [])];
       });
     });
 
-    // ── Chip ■ Fin ───────────────────────────────────────────
-    document.querySelectorAll('.btn-chip-fin').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const opId   = btn.dataset.op;
-        const opId2  = btn.dataset.op2 || null;
-        const ids    = [opId, opId2].filter(Boolean);
-        const person = btn.dataset.person;
-        const stage  = btn.dataset.stage;
-
-        if (!stage || stage === '_' || stage === 'reproceso') {
-          alert('Esta asignación no tiene etapa válida'); return;
-        }
-
-        const orig = btn.textContent;
-        btn.textContent = '...'; btn.disabled = true;
-
-        try {
-          const chip        = btn.closest('.asign-chip');
-          const comentario  = chip?.querySelector('.chip-comment')?.value || '';
-          const today       = todayIso();
-          const inicioKey   = STAGE_INICIO[stage];
-
-          for (const id of ids) {
-            const op          = App._data?.ops.find(o => o.id === id);
-            const fechaInicio = op?.[inicioKey] ? op[inicioKey].toISOString().slice(0, 10) : null;
-
-            // Grab sub-processes from assignment before it's removed
-            const assignRow   = App._dbData.asignaciones.find(a => a.op_id === id && a.persona === person && a.etapa === stage);
-            const subprocesos = assignRow?.subprocesos || '';
-
-            const histEntry = { op_id: id, etapa: stage, persona: person, fecha_inicio: fechaInicio, fecha_fin: today, es_reproceso: false, comentario, subprocesos };
-            App._dbData.historial = (App._dbData.historial || []).filter(
-              h => !(h.op_id === id && h.etapa === stage && h.persona === person)
-            );
-            App._dbData.historial.unshift(histEntry);
-            DB.upsertHistorial(histEntry).catch(e => console.warn('[Asignacion] historial:', e.message));
-
-            App._dbData.asignaciones = App._dbData.asignaciones.filter(
-              a => !(a.op_id === id && a.persona === person && a.etapa === stage)
-            );
-            DB.removeAsignacion(id, person, stage).catch(e => console.warn('[Asignacion] remove:', e.message));
+    // ── Recuadro: ⏭ Avanzar (termina la persona) y ✕ (borrar por error) ──
+    const enRecuadro = (selector, accion) => {
+      document.querySelectorAll('#asignacion-body ' + selector).forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const ids = [btn.dataset.op, btn.dataset.op2].filter(Boolean);
+          btn.disabled = true;
+          try {
+            if (await accion(ids, btn.dataset.person, btn.dataset.stage)) Etapas.pintarTodo();
+            else btn.disabled = false;
+          } catch (e) {
+            alert('No se pudo: ' + e.message);
+            Etapas.pintarTodo();
           }
-
-          App.renderPanel();
-          Proyectos.render({ ...App._data, dbData: App._dbData });
-          rerender();
-
-        } catch (e) {
-          alert('Error: ' + e.message);
-          btn.textContent = orig; btn.disabled = false;
-        }
+        });
       });
-    });
-
-    // ── Chip ✕ remove ────────────────────────────────────────
-    document.querySelectorAll('.btn-chip-remove').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const opId   = btn.dataset.op;
-        const opId2  = btn.dataset.op2 || null;
-        const ids    = [opId, opId2].filter(Boolean);
-        const person = btn.dataset.person;
-        const stage  = btn.dataset.stage;
-        for (const id of ids) {
-          App._dbData.asignaciones = App._dbData.asignaciones.filter(
-            a => !(a.op_id === id && a.persona === person && a.etapa === stage)
-          );
-          DB.removeAsignacion(id, person, stage || null).catch(e => console.warn('[Asignacion] remove:', e.message));
-        }
-        App.renderPanel();
-        rerender();
-      });
-    });
-
-    // ── ✓ Cerrar etapa ────────────────────────────────────────
-    document.querySelectorAll('.btn-cerrar-etapa').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const opId   = btn.dataset.op;
-        const opId2  = btn.dataset.op2 || null;
-        const ids    = [opId, opId2].filter(Boolean);
-        const stage  = btn.dataset.stage;
-        const fieldId = btn.dataset.fieldid;
-        const dateKey = btn.dataset.datekey;
-        const label  = STAGE_LABELS[stage] || stage;
-
-        if (!fieldId) { alert('Campo de fin no encontrado en ClickUp'); return; }
-        if (!confirm(`¿Ponerle fecha de fin hoy a ${label}?\nEl plano no cambia de etapa: para eso está Avanzar.`)) return;
-
-        const orig = btn.textContent;
-        btn.textContent = '...'; btn.disabled = true;
-
-        try {
-          await Promise.all(ids.map(id => PlantaAPI.setField(id, fieldId, Date.now())));
-          for (const id of ids) {
-            const op = App._data?.ops.find(o => o.id === id);
-            if (op) op[dateKey] = new Date();
-          }
-          PlantaAPI.clearCache();
-          Proyectos.render({ ...App._data, dbData: App._dbData });
-          rerender();
-        } catch (e) {
-          alert('Error al cerrar etapa: ' + e.message);
-          btn.textContent = orig; btn.disabled = false;
-        }
-      });
-    });
+    };
+    enRecuadro('.btn-chip-avanzar', (ids, p, e) => Etapas.terminar(ids, p, e, fieldIds));
+    enRecuadro('.btn-chip-remove',  (ids, p, e) => Etapas.borrar(ids, p, e));
 
     // ── ⏭ Avanzar: cambia el estado a la etapa siguiente ────────
-    document.querySelectorAll('.btn-avanzar-etapa').forEach(btn => {
+    document.querySelectorAll('.btn-avanzar-etapa:not(.btn-chip-avanzar)').forEach(btn => {
       btn.addEventListener('click', async () => {
         const ids  = [btn.dataset.op, btn.dataset.op2].filter(Boolean);
         const orig = btn.textContent;
