@@ -234,6 +234,8 @@ const App = {
   async _actualizarFechasCola() {
     this._pendingShifts = [];
     this._lastPriorityShifts = [];
+    // Con la Bitácora como sistema oficial, esta fecha la pone la automatización de la base: aquí ya no se calcula.
+    try { if (localStorage.getItem('wp_oficial') === '1') return; } catch (e) { /* nada */ }
     const ops = this._data?.ops;
     if (!ops?.length) return;
 
