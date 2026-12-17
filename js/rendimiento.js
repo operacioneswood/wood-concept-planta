@@ -468,3 +468,63 @@ const Rendimiento = {
     return `${months[now.getMonth()]} ${now.getFullYear()}`;
   },
 };
+
+
+// Las OPs que ya salieron de fábrica no vienen en la lista actual, y el historial mostraba su
+// código interno (86bc2e4n3). Aquí se les pone su NO. OP, leído de la Bitácora.
+(function () {
+  const esCodigo = t => /^86(?=[0-9a-z]*[a-z])[0-9a-z]{5,10}$/.test(t);
+  const sabidos = new Map();
+  let ocupado = false, otra = false, espera = null;
+  function codigos(raiz) {
+    const out = [], w = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) if (esCodigo(n.nodeValue.trim())) out.push(n);
+    return out;
+  }
+  async function poner() {
+    if (ocupado) { otra = true; return; }
+    const raiz = document.getElementById('rendimiento-body');
+    const sb = typeof VistaProyectos !== 'undefined' ? VistaProyectos.sb : null;
+    if (!raiz || !sb) return;
+    ocupado = true;
+    try {
+      const ids = [...new Set(codigos(raiz).map(n => n.nodeValue.trim()))].filter(id => !sabidos.has(id));
+      for (let i = 0; i < ids.length; i += 100) {
+        const parte = ids.slice(i, i + 100);
+        const r = await sb.from('items').select('id,nombre,valores').in('id', parte);
+        if (r.error) throw new Error(r.error.message);
+        const filas = r.data || [];
+        if (!filas.length) {
+          const s = await sb.auth.getSession();
+          if (!s || !s.data || !s.data.session) return;   // sin sesión no se puede saber
+        }
+        parte.forEach(id => sabidos.set(id, null));
+        filas.forEach(f => {
+          const op = String((f.valores && f.valores.no_op) || '').trim(), nombre = String(f.nombre || '').trim();
+          if (op || nombre) sabidos.set(f.id, { texto: op || nombre, nombre: nombre });
+        });
+      }
+      codigos(raiz).forEach(n => {
+        const id = n.nodeValue.trim();
+        if (!sabidos.has(id)) return;
+        const d = sabidos.get(id);
+        n.nodeValue = d ? d.texto : 'Sin número';
+        const el = n.parentElement;
+        if (el) el.title = d ? d.nombre : 'Esta OP ya no está en la Bitácora (' + id + ')';
+      });
+    } catch (e) {
+      console.warn('[Rendimiento] no se pudieron traer los números de OP:', e.message);
+    } finally {
+      ocupado = false;
+      if (otra) { otra = false; programar(); }
+    }
+  }
+  function programar() { clearTimeout(espera); espera = setTimeout(poner, 120); }
+  function arrancar() {
+    const raiz = document.getElementById('rendimiento-body');
+    if (!raiz) return;
+    new MutationObserver(programar).observe(raiz, { childList: true, subtree: true });
+    programar();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', arrancar); else arrancar();
+})();
