@@ -190,6 +190,13 @@ const Tiempos = {
       console.log('[Tiempos] fieldIds:', JSON.stringify(fieldIds));
       const cuErrors  = [];
       let   cuSynced  = 0;
+      // Solo se escribe lo que cambió. Un inicio lleva la OP a esa etapa; un fin, a la siguiente (nunca hacia atrás).
+      const igual = (d, f, h) => !!d && this._dateToFecha(d) === f && (!h || this._dateToHora(d) === h);
+      let destino = null;
+      const apuntar = (e, fecha) => {
+        if (!e || fecha > todayIso()) return;
+        if (!destino || STAGE_IDS.indexOf(e) > STAGE_IDS.indexOf(destino)) destino = e;
+      };
 
       for (const row of rows) {
         const etapa = row.dataset.etapa;
@@ -206,7 +213,7 @@ const Tiempos = {
         const finFId     = fieldIds[finKey];
         console.log(`[Tiempos] ${inicioKey}=${inicioFId}  ${finKey}=${finFId}`);
 
-        if (fi) {
+        if (fi && !igual(op[inicioKey], fi, hi)) {
           if (!inicioFId) {
             cuErrors.push(`Sin campo ClickUp para ${inicioKey}`);
           } else {
@@ -216,6 +223,7 @@ const Tiempos = {
               try {
                 await PlantaAPI.setField(op.id, inicioFId, ms);
                 op[inicioKey] = new Date(ms);
+                apuntar(etapa, fi);
                 cuSynced++;
                 console.log(`[Tiempos] inicio OK cuSynced=${cuSynced}`);
               } catch (e) {
@@ -225,7 +233,7 @@ const Tiempos = {
             }
           }
         }
-        if (ff) {
+        if (ff && !igual(op[finKey], ff, hf)) {
           if (!finFId) {
             cuErrors.push(`Sin campo ClickUp para ${finKey}`);
           } else {
@@ -235,6 +243,7 @@ const Tiempos = {
               try {
                 await PlantaAPI.setField(op.id, finFId, ms);
                 op[finKey] = new Date(ms);
+                apuntar(STAGE_IDS[STAGE_IDS.indexOf(etapa) + 1], ff);
                 cuSynced++;
                 console.log(`[Tiempos] fin OK cuSynced=${cuSynced}`);
               } catch (e) {
@@ -246,16 +255,22 @@ const Tiempos = {
         }
       }
 
+      if (destino && Etapas.puede(op, destino)) {
+        try { await Etapas.cambiar(op, destino); cuSynced++; }
+        catch (e) { cuErrors.push('Cambio de estado: ' + e.message); }
+      }
+
       console.log(`[Tiempos] sync done: cuSynced=${cuSynced} cuErrors=${JSON.stringify(cuErrors)}`);
       if (cuSynced > 0) PlantaAPI.clearCache();
       if (cuErrors.length) {
         console.error('[Tiempos] ClickUp errors:', cuErrors);
-        alert('Guardado en base de datos ✓\nClickUp no se pudo actualizar:\n• ' + cuErrors.join('\n• '));
+        alert('Los tiempos se guardaron, pero esto no:\n• ' + cuErrors.join('\n• '));
       }
 
       btn.textContent = '✓ Guardado';
       App._dbData.tiempos = await DB.getAllTiempos().catch(() => App._dbData.tiempos);
       Proyectos.render({ ...App._data, dbData: App._dbData });
+      if (cuSynced > 0) { App.renderPanel(); Asignacion._rerender(); }
       setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1500);
     } catch (e) {
       alert('Error al guardar: ' + e.message);
