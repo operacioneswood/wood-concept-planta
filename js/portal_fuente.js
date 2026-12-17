@@ -5,8 +5,8 @@
 //
 //   · Administrador con la sesión de la Bitácora iniciada → lee y guarda en la Bitácora.
 //     Lo que cambia ahí se copia a ClickUp.
-//   · Todos los demás → ClickUp, como siempre. Lo que se cambia en la Bitácora ya llega a
-//     ClickUp, así que ven lo mismo y nadie necesita cuenta todavía.
+//   · Todos los demás, antes del cambio → ClickUp, como siempre.
+//   · Con "Sistema oficial" prendido → todos leen y guardan en la Bitácora, con su cuenta y sus permisos.
 //
 // En los dos casos las pantallas reciben las OPs con la misma forma.
 // Va después de clickup.js y antes de app.js.
@@ -25,11 +25,25 @@
   let decision = null, fuente = null, escuchando = false;
   try { if (localStorage.getItem(RECUERDO) === 'portal') PlantaAPI._CACHE_KEY = LLAVE_PORTAL; } catch (e) { /* nada */ }
 
+  const OFICIAL = 'wp_oficial';
+  const oficialRecordado = () => { try { return localStorage.getItem(OFICIAL) === '1'; } catch (e) { return false; } };
+  async function esOficial(sb) {
+    try {
+      const g = await sb.from('config').select('valor').eq('clave', 'portal_oficial').maybeSingle();
+      if (!g.error) {
+        const v = !!(g.data && (g.data.valor === true || g.data.valor === 'true'));
+        try { localStorage.setItem(OFICIAL, v ? '1' : '0'); } catch (e) { /* nada */ }
+        return v;
+      }
+    } catch (e) { /* sin red: vale lo último que se supo */ }
+    return oficialRecordado();
+  }
+
   async function decidir() {
     try {
       for (let i = 0; i < 40 && !(typeof VistaProyectos !== 'undefined' && VistaProyectos.sb); i++) await new Promise(r => setTimeout(r, 100));
       const sb = typeof VistaProyectos !== 'undefined' ? VistaProyectos.sb : null;
-      if (!sb) return 'clickup';
+      if (!sb) return oficialRecordado() ? 'portal' : 'clickup';
       if (!escuchando) {
         escuchando = true;
         sb.auth.onAuthStateChange(ev => {       // al entrar o salir, se vuelve a decidir
@@ -43,10 +57,13 @@
         });
       }
       const { data } = await sb.auth.getSession();
-      if (!data || !data.session) return 'clickup';
-      const r = await sb.from('usuarios').select('es_admin').eq('auth_id', data.session.user.id).maybeSingle();
-      return r.data && r.data.es_admin ? 'portal' : 'clickup';
-    } catch (e) { return 'clickup'; }
+      if (!data || !data.session) return oficialRecordado() ? 'portal' : 'clickup';
+      const [r, oficial] = await Promise.all([
+        sb.from('usuarios').select('es_admin').eq('auth_id', data.session.user.id).maybeSingle(),
+        esOficial(sb),
+      ]);
+      return (r.data && r.data.es_admin) || oficial ? 'portal' : 'clickup';
+    } catch (e) { return oficialRecordado() ? 'portal' : 'clickup'; }
   }
   const modo = () => decision || (decision = decidir());
   const enPortal = async () => (fuente || await modo()) === 'portal';
@@ -76,6 +93,7 @@
     if (await modo() === 'portal') {
       try { usar('portal'); return await leerPortal.call(this, opts); }
       catch (e) {
+        if (oficialRecordado()) throw e;   // ya es oficial: no se muestran datos viejos de ClickUp
         console.warn('[Bitácora] no respondió, se lee ClickUp:', e.message);
         usar('clickup');
         marca('⚠ Leyendo ClickUp: la Bitácora no respondió');
@@ -88,7 +106,9 @@
   // Los campos se mandan según de dónde vino su id; estados y fecha límite, según lo que se está leyendo
   ['setField', 'removeField'].forEach(n => {
     if (CU[n]) PlantaAPI[n] = function (id, clave, ...mas) {
-      return esUuid(clave) ? CU[n].call(PlantaAPI, id, clave, ...mas) : PO[n](id, clave, ...mas);
+      if (!esUuid(clave)) return PO[n](id, clave, ...mas);
+      if (oficialRecordado()) return Promise.reject(new Error('Esta página quedó abierta desde antes del cambio. Recárgala y vuelve a intentar.'));
+      return CU[n].call(PlantaAPI, id, clave, ...mas);
     };
   });
   ['setDueDate', 'clearDueDate', 'setStatus', 'markComplete'].forEach(n => {
@@ -96,6 +116,17 @@
       return (await enPortal()) && PO[n] ? PO[n](...a) : CU[n].apply(PlantaAPI, a);
     };
   });
+
+  // Una página abierta desde antes del cambio se recarga sola cuando se prende "Sistema oficial"
+  setInterval(async () => {
+    if (fuente !== 'clickup' || document.hidden) return;
+    const a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+    const sb = typeof VistaProyectos !== 'undefined' ? VistaProyectos.sb : null;
+    if (!sb) return;
+    const { data } = await sb.auth.getSession();
+    if (data && data.session && await esOficial(sb)) location.reload();
+  }, 3 * 60 * 1000);
 
   const P = {
     sb: null,
