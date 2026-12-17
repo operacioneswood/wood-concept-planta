@@ -43,18 +43,20 @@ const Panel = {
     const personasMap = App.buildPersonasMap(dbData);
     this._personasMap = personasMap;
 
-    const personData = ebanistas.map(name => {
+    // Los pintores no van en el Panel (se ven en Cronograma); el pintor se pone en la Bitácora
+    const esPintor = n => personasMap[n] === 'pintor'
+      || (!personasMap[n] && (App._data?.pintores || []).includes(n) && !(App._data?.ebanistas || []).includes(n));
+    const personData = ebanistas.filter(n => !esPintor(n)).map(name => {
       const role  = personasMap[name] || 'ebanista';
       const myOps = [...ops, ...(App._data?.opsEmpaque || [])].filter(op => (assignments[op.id] || []).some(a => a.person === name));
       return { name, role, myOps };
     });
 
     const ebanistasData    = personData.filter(p => p.role === 'ebanista');
-    const pintoresData     = personData.filter(p => p.role === 'pintor');
     const contratistasData = personData.filter(p => p.role === 'contratista');
     const unknownData      = personData.filter(p => !personasMap[p.name]);
 
-    const plantaPeople  = [...ebanistasData, ...pintoresData, ...(ebanistasData.length ? [] : unknownData)];
+    const plantaPeople  = [...ebanistasData, ...(ebanistasData.length ? [] : unknownData)];
     const unassignedOps = ops.filter(op => !(assignments[op.id]?.length > 0));
     const noWorkPeople  = plantaPeople.filter(p => p.myOps.length === 0);
 
@@ -82,7 +84,6 @@ const Panel = {
       ${noWorkPeople.length ? `<div class="panel-alert-banner">⚠ Sin asignación: ${noWorkNames}</div>` : ''}
       ${this._renderSection('Ebanistas', ebanistasData.length ? ebanistasData : unknownData, assignments)}
       ${contratistasData.length ? this._renderSection('Contratistas', contratistasData, assignments) : ''}
-      ${pintoresData.length     ? this._renderSection('Pintores', pintoresData, assignments) : ''}
       ${ops.length === 0 ? '<div class="empty-state"><div class="empty-icon">🏭</div><p>Sin OPs activos en planta.</p><p class="muted">Verifica la conexión en ⚙ Configuración.</p></div>' : ''}
     `;
 
