@@ -23,13 +23,16 @@ const Panel = {
   _applySub() {
     const rep = this._sub === 'reprocesos';
     const mue = this._sub === 'muestras';
+    const aca = this._sub === 'acabados';
     document.querySelectorAll('#panel-subtabs .cron-subtab').forEach(b => b.classList.toggle('active', b.dataset.psub === this._sub));
-    el('panel-metrics').style.display  = rep || mue ? 'none' : '';
-    el('panel-body').style.display     = rep || mue ? 'none' : '';
+    el('panel-metrics').style.display  = rep || mue || aca ? 'none' : '';
+    el('panel-body').style.display     = rep || mue || aca ? 'none' : '';
+    if (el('panel-acabados')) el('panel-acabados').style.display = aca ? '' : 'none';
     el('panel-repro').style.display    = rep ? '' : 'none';
     el('panel-muestras').style.display = mue ? '' : 'none';
     if (rep) Reprocesos.mount(el('panel-repro'), { ops: [...(App._data?.ops || []), ...(App._data?.opsEmpaque || [])] });
     if (mue) Muestras.mount(el('panel-muestras'));
+    if (aca && window.Acabados && el('panel-acabados')) Acabados.mount(el('panel-acabados'));
   },
 
   render({ ops, ebanistas, dbData, fieldIds }) {
