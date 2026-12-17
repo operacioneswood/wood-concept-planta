@@ -11,8 +11,12 @@ const Etapas = {
   nombre(e) { return STAGE_LABELS[e] || ({ empaque: 'Empaque', reproceso: 'Reproceso', instalacion: 'Instalación' })[e] || e; },
   // Qué pasa si esta persona avanza: el plano cambia de etapa solo cuando avanza la última persona de su etapa
   plan(op, persona, etapa) {
-    const enEtapa = (App.buildAssignments(App._dbData)[op?.id] || []).filter(a => a.stage === etapa);
-    const otros = enEtapa.filter(a => a.person !== persona).map(a => a.person);
+    // Cuentan quienes siguen en su misma etapa o en una anterior: el plano está en la etapa de lo que va más atrasado
+    const orden = STAGE_IDS.indexOf(etapa);
+    const otros = (App.buildAssignments(App._dbData)[op?.id] || [])
+      .filter(a => orden < 0 ? a.stage === etapa : STAGE_IDS.includes(a.stage) && STAGE_IDS.indexOf(a.stage) <= orden)
+      .filter(a => !(a.person === persona && a.stage === etapa))
+      .map(a => a.stage === etapa ? a.person : a.person + ' (' + this.nombre(a.stage) + ')');
     const destino = this.DESTINO[etapa] || null;
     return { otros, destino, mueve: !otros.length && !!destino && this.puede(op, destino) };
   },
@@ -93,8 +97,14 @@ const Etapas = {
     const s = normStr(op.status || '');
     if (s === 'enviado a fabrica') return 'corte';
     if (s === 'pendiente chapilla') return 'ebanisteria';
-    const e = this.actual(op), i = e ? STAGE_IDS.indexOf(e) : -1;
-    return i >= 0 && i < STAGE_IDS.length - 1 ? STAGE_IDS[i + 1] : null;
+    const e = this.actual(op);
+    return e ? (this.DESTINO[e] || null) : null;
+  },
+  // Gente asignada en una etapa anterior a esta: mientras quede alguien, el plano no pasa a ella
+  atras(opId, etapa) {
+    const meta = this.DE_ETAPA[etapa] || 0;
+    return (App.buildAssignments(App._dbData)[opId] || [])
+      .filter(a => STAGE_IDS.includes(a.stage) && this.DE_ETAPA[a.stage] < meta);
   },
   puede(op, etapa) {
     if (!op || !this.ESTADO[etapa]) return false;
@@ -136,7 +146,7 @@ const Etapas = {
     for (const id of ids) {
       const op = this.op(id);
       if (!op) continue;
-      const mover = this.puede(op, etapa);
+      const mover = this.puede(op, etapa) && !this.atras(id, etapa).length;
       const quien = op.noOp || op.name;
       for (const k of llaves) {
         if (!fieldIds?.[k] || op[k]) continue;
@@ -157,6 +167,10 @@ const Etapas = {
     for (const id of ids) {
       const op = this.op(id);
       if (!op || !this.puede(op, etapa)) continue;
+      if (etapa === 'empaque' && fieldIds?.finPintura && !op.finPintura) {
+        await PlantaAPI.setField(id, fieldIds.finPintura, Date.now());
+        op.finPintura = new Date();
+      }
       await this.cambiar(op, etapa);
       if (etapa === 'pintura' && fieldIds?.entregaPintura && !op.entregaPintura) {
         await PlantaAPI.setField(id, fieldIds.entregaPintura, Date.now());
@@ -292,9 +306,8 @@ const ops = [...(activeOps || []), ...(opsEmpaque || [])];
     const nextPersonName = nextAssign?.person || '';
     const nextIsContratista  = personasMap[nextPersonName] === 'contratista'
       || CONTRATISTAS_CONOCIDOS.has(nextPersonName.toLowerCase());
-    // Si hay alguien asignado en la etapa actual, se avanza desde su recuadro
-    const etapaActual = Etapas.actual(op);
-    const canAdvance = !!nextStage && Etapas.puede(op, nextStage) && !opAssigns.some(a => a.stage === etapaActual);
+    // Si queda alguien asignado atrás, se avanza desde su recuadro
+    const canAdvance = !!nextStage && Etapas.puede(op, nextStage) && !Etapas.atras(op.id, nextStage).length;
 
     const personOpts = ebanistas.map(n =>
       `<option value="${esc(n)}">${esc(n)}</option>`
@@ -412,8 +425,8 @@ const ops = [...(activeOps || []), ...(opsEmpaque || [])];
                 data-op="${esc(op.id)}"${op2Attr}
                 data-stage="${esc(nextStage)}"
                 data-person="${esc(nextPersonName)}"
-                title="Pasar el plano a ${esc(STAGE_LABELS[nextStage])}">
-                ⏭ Avanzar a ${esc(STAGE_LABELS[nextStage])}
+                title="Pasar el plano a ${esc(Etapas.nombre(nextStage))}">
+                ⏭ Avanzar a ${esc(Etapas.nombre(nextStage))}
               </button>
             ` : ''}
           </div>
