@@ -529,3 +529,26 @@ const PlantaAPI = {
     return result;
   },
 };
+
+
+// Si en este navegador quedó guardada una llave que ClickUp no acepta (por ejemplo, una clave que
+// Chrome autocompletó en Configuración), se borra y se reintenta con la normal.
+(function () {
+  const antes = window.fetch.bind(window);
+  let mala = null;
+  window.fetch = async function (input, init) {
+    const r = await antes(input, init);
+    try {
+      const u = typeof input === 'string' ? input : (input && input.url) || String(input);
+      const usada = init && init.headers && init.headers.Authorization;
+      if (r.status === 401 && usada && u.indexOf('https://api.clickup.com/') === 0) {
+        const guardada = localStorage.getItem('wp_api_key');
+        if (guardada && usada === guardada.trim()) { mala = usada; localStorage.removeItem('wp_api_key'); }
+        if (usada === mala && PlantaAPI.getApiKey() !== usada) {
+          return antes(input, Object.assign({}, init, { headers: Object.assign({}, init.headers, { Authorization: PlantaAPI.getApiKey() }) }));
+        }
+      }
+    } catch (e) { /* queda la respuesta original */ }
+    return r;
+  };
+})();
