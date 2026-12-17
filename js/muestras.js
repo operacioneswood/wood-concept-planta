@@ -82,6 +82,7 @@ const Muestras = {
           <span class="rp-op">Ref. <b>${esc(r.referencia || '—')}</b></span>
           <span class="rp-fecha">${esc(Reprocesos._fmt(r.fecha))}${term ? '' : ` · <i>${esc(Reprocesos._hace(r.fecha))}</i>`}</span>
         </div>
+        ${r.cliente ? `<div class="mu-cli">Cliente: <b>${esc(r.cliente)}</b></div>` : ''}
         ${detalle ? `<div class="mu-det">${detalle}</div>` : ''}
         ${r.comentarios ? `<div class="rp-motivo">${esc(r.comentarios)}</div>` : ''}
         ${r.solicitante ? `<div class="rp-meta"><span>Solicitó: ${esc(r.solicitante)}</span></div>` : ''}
@@ -206,7 +207,7 @@ const Muestras = {
     if (document.getElementById('mu-css')) return;
     const st = document.createElement('style');
     st.id = 'mu-css';
-    st.textContent = '.mu-det{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-top:6px;color:#6b645c}.mu-det b{color:#1a1714;font-weight:600}';
+    st.textContent = '.mu-cli{font-size:14px;margin-top:6px;color:#6b645c}.mu-cli b{color:#1a1714;font-weight:600}.mu-det{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-top:6px;color:#6b645c}.mu-det b{color:#1a1714;font-weight:600}';
     document.head.appendChild(st);
   },
 };
