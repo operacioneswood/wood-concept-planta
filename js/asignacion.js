@@ -121,7 +121,7 @@ const Etapas = {
       const sel = ov.querySelector('.pnt-sel'), av = ov.querySelector('.pnt-aviso[hidden]');
       const revisar = () => {
         const n = sel.value;
-        if (n && !opts[normStr(n)]) { av.textContent = '⚠ ' + n + ' no es una opción de la columna PINTOR de la tabla: el plano pasa a Pintura, pero la casilla no se va a llenar. Pide a un administrador que lo agregue como opción de esa columna.'; av.hidden = false; }
+        if (n && !opts[normStr(n)]) { av.textContent = 'ℹ ' + n + ' se agrega solo como opción de la columna PINTOR de la tabla.'; av.hidden = false; }
         else av.hidden = true;
       };
       const fin = v => { document.removeEventListener('keydown', tecla, true); ov.remove(); resolve(v); };
@@ -185,7 +185,14 @@ const Etapas = {
   async ponerPersona(op, etapa, persona, fieldIds) {
     const campo = etapa === 'ebanisteria' ? 'ebanista' : etapa === 'pintura' ? 'pintor' : null;
     if (!campo || !persona || !fieldIds?.[campo]) return null;
-    const id = (fieldIds[campo + 'Opts'] || {})[normStr(persona)];
+    let id = (fieldIds[campo + 'Opts'] || {})[normStr(persona)];
+    if (!id && PlantaAPI.asegurarOpcion) {   // quien tiene el rol y aún no es opción de la columna: se agrega solo
+      const rol = App.buildPersonasMap(App._dbData)[persona];
+      if (campo === 'pintor' ? rol === 'pintor' : (rol === 'ebanista' || rol === 'contratista')) {
+        try { id = await PlantaAPI.asegurarOpcion(campo, persona); if (id) (fieldIds[campo + 'Opts'] ||= {})[normStr(persona)] = id; }
+        catch (e) { console.warn('[Etapas] opción de columna:', e.message); }
+      }
+    }
     if (!id) return campo === 'ebanista' ? persona + ' no está en la lista de la columna Ebanista, por eso no sale ahí.' : null;
     if (op[campo] === persona) return null;
     await PlantaAPI.setField(op.id, fieldIds[campo], id);
