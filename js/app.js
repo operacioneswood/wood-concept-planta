@@ -688,6 +688,13 @@ this._pendingShifts = pending;
 
   _closeSettings() { el('settings-overlay').style.display = 'none'; },
 
+  // Quien se marca como pintor / ebanista / contratista queda también como opción de esa columna en la Bitácora
+  async _opcionDeRol(nombre, tipo) {
+    const campo = tipo === 'pintor' ? 'pintor' : (tipo === 'ebanista' || tipo === 'contratista') ? 'ebanista' : null;
+    if (!campo || !nombre || !PlantaAPI.asegurarOpcion) return;
+    try { await PlantaAPI.asegurarOpcion(campo, nombre); PlantaAPI.clearCache(); }
+    catch (e) { console.warn('[App] opción de columna:', e.message); alert('Se guardó el rol, pero no se pudo agregar a ' + nombre + ' como opción de la columna ' + campo.toUpperCase() + ' de la tabla: ' + e.message); }
+  },
   _renderRolesList() {
     const container = el('cfg-roles-list');
     if (!container) return;
@@ -761,6 +768,7 @@ this._pendingShifts = pending;
         // Persist
         try {
           await DB.upsertPersona(name, radio.value);
+          await this._opcionDeRol(name, radio.value);
         } catch (e) {
           console.error('[App] role save failed:', e.message);
         }
@@ -801,6 +809,7 @@ this._pendingShifts = pending;
       this._renderAll();
       try {
         await DB.addPersonaManual(name, tipo);
+        await this._opcionDeRol(name, tipo);
       } catch (e) {
         alert('Error al agregar: ' + e.message);
       }
