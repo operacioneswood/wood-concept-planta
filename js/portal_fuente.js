@@ -402,7 +402,7 @@
     Novedades._pf = true;
 
     // En Planta, todos los pasos de instalación cuentan como "en instalación"
-    const INST = new Set(['sin comenzar', 'en proceso', 'retoques', 'en reparacion', 'enviado a instalacion', 'instalaciones']);
+    const INST = new Set(['sin comenzar', 'en proceso', 'retoques', 'enviado a instalacion', 'instalaciones']);
     const llave = v => { const n = normStr(v || ''); return INST.has(n) ? 'en instalacion' : n; };
 
     async function eventos(sb, filtro) {
