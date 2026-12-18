@@ -230,7 +230,8 @@ const Muestras = {
         <label>Laca o chapilla<select data-k="tipo"><option value="Laca" ${tipo === 'Laca' ? 'selected' : ''}>Laca</option><option value="Chapilla" ${tipo === 'Chapilla' ? 'selected' : ''}>Chapilla</option></select></label>
         <label>Referencia<input data-k="referencia" type="text" autocomplete="off"></label>
         <label>Acabado<input data-k="acabado" type="text" autocomplete="off"></label>
-        <label>Formato<input data-k="formato" type="text" placeholder="Ej. 40 x 30 cm" autocomplete="off"></label>
+        <label>Formato<select data-k="formato_op"><option value="">— sin formato —</option><option value="20cm x 14cm">20cm x 14cm</option><option value="30cm x 40cm">30cm x 40cm</option><option value="__otro">Otro…</option></select></label>
+        <label class="mu-otro" style="display:none">¿Cuál formato?<input data-k="formato_otro" type="text" placeholder="Ej. 50cm x 50cm" autocomplete="off"></label>
       </div>
       <label>Comentarios (opcional)<input data-k="comentarios" type="text" autocomplete="off"></label>
       <label>Foto o archivo (opcional)<input data-k="archivos" type="file" multiple accept="image/*,.pdf"></label>
@@ -279,6 +280,13 @@ const Muestras = {
         if (ov._solId || !ov.querySelector('#mu-cliente').value.trim() || confirm('¿Cerrar sin enviar? Se pierde lo que escribiste.')) ov.remove();
       } else if (a === 'enviar') this._enviar(ov);
     });
+    ov.addEventListener('change', e => {
+      const s = e.target.closest('select[data-k="formato_op"]');
+      if (!s) return;
+      const otro = s.closest('.mu-fila').querySelector('.mu-otro');
+      otro.style.display = s.value === '__otro' ? '' : 'none';
+      if (s.value === '__otro') otro.querySelector('input').focus();
+    });
   },
 
   async _enviar(ov) {
@@ -301,11 +309,12 @@ const Muestras = {
     if (!cliente) return aviso('Escribe el cliente o proyecto.', true);
     const filas = [...ov.querySelectorAll('.mu-fila')].map(f => {
       const g = k => { const el = f.querySelector('[data-k="' + k + '"]'); return el ? el.value.trim() : ''; };
-      return { tipo: g('tipo'), referencia: g('referencia'), acabado: g('acabado'), formato: g('formato'), comentarios: g('comentarios'), archivos: [...(f.querySelector('[data-k="archivos"]').files || [])] };
+      const op = g('formato_op');
+      return { tipo: g('tipo'), referencia: g('referencia'), acabado: g('acabado'), formato: op === '__otro' ? g('formato_otro') : op, comentarios: g('comentarios'), archivos: [...(f.querySelector('[data-k="archivos"]').files || [])] };
     });
     for (let i = 0; i < filas.length; i++) {
       const f = filas[i];
-      if (!f.referencia || !f.acabado || !f.formato) return aviso('Muestra ' + (i + 1) + ': falta la referencia, el acabado o el formato.', true);
+      if (!f.referencia || !f.acabado) return aviso('Muestra ' + (i + 1) + ': falta la referencia o el acabado.', true);
     }
     try { localStorage.setItem('mu-nombre', nombre); } catch (e) { /* nada */ }
 
@@ -329,7 +338,7 @@ const Muestras = {
         registros.push({
           form_id: 'portal|' + solId + '|' + String(i + 1).padStart(2, '0'),
           solicitud_id: solId, fecha: hoy, solicitante: nombre, cliente, tipo: f.tipo,
-          referencia: f.referencia, acabado: f.acabado, formato: f.formato,
+          referencia: f.referencia, acabado: f.acabado, formato: f.formato || null,
           comentarios: [para && 'Se requiere para: ' + para, nota && 'Nota general: ' + nota, f.comentarios].filter(Boolean).join('\n') || null,
           imagen_url: urls.length ? urls.join(', ') : null, estado: 'abierto', correo_enviado: false,
         });
