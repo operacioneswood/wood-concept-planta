@@ -29,7 +29,14 @@ const Etapas = {
     const sigue = p0.mueve ? 'El plano pasa a ' + this.nombre(p0.destino) + '.'
       : p0.otros.length ? 'El plano se queda donde está, porque todavía está ' + p0.otros.join(', ') + '.'
       : 'El plano se queda donde está.';
-    if (!confirm(persona + ' termina ' + this.nombre(etapa) + ' en ' + (op0.noOp || op0.name) + ' y se le cuenta en su rendimiento.\n' + sigue)) return false;
+    const textoOk = persona + ' termina ' + this.nombre(etapa) + ' en ' + (op0.noOp || op0.name) + ' y se le cuenta en su rendimiento.\n' + sigue;
+    let pintorElegido = null;   // null = no se preguntó
+    if (p0.mueve && p0.destino === 'pintura') {
+      const espera0 = (App.buildAssignments(App._dbData)[ids[0]] || []).find(a => a.stage === 'pintura');
+      const r = await this.elegirPintor(textoOk, op0, fieldIds, espera0 ? espera0.person : '');
+      if (!r) return false;
+      pintorElegido = r.pintor;
+    } else if (!confirm(textoOk)) return false;
     const roles = App.buildPersonasMap(App._dbData);
     const contratista = roles[persona] === 'contratista' || CONTRATISTAS_CONOCIDOS.has(persona.toLowerCase());
     for (const id of ids) {
@@ -46,7 +53,7 @@ const Etapas = {
           const llaves = etapa !== 'ebanisteria' ? [STAGE_FIN[etapa]] : (contratista ? ['finEbanisteria'] : ['finArmado', 'finEbanisteria']);
           const espera = (App.buildAssignments(App._dbData)[id] || []).find(a => a.stage === p.destino);
           for (const k of llaves) await poner(k);
-          await this.avanzar([id], p.destino, espera ? espera.person : '', fieldIds);
+          await this.avanzar([id], p.destino, pintorElegido !== null ? pintorElegido : (espera ? espera.person : ''), fieldIds);
         } else if (etapa === 'reproceso' && !p.otros.length && op.inicioReproceso) {
           await poner('finReproceso');
         }
@@ -75,6 +82,57 @@ const Etapas = {
       App._dbData.asignaciones = App._dbData.asignaciones.filter(a => !(a.op_id === id && a.persona === persona && (STAGE_ALIASES[a.etapa] || a.etapa) === (etapa || '_')));
     }
     return true;
+  },
+  // ── Pasar a Pintura: aviso para elegir quién pinta ─────────
+  // Aparecen todas las personas con rol "pintor" (se agregan o quitan en Configuración). Lo que se elige llena
+  // la casilla PINTOR de la tabla de proyectos.
+  pintores() {
+    const quitados = App.buildDeactivatedSet(App._dbData);
+    const mapa = App.buildPersonasMap(App._dbData);
+    const deLaTabla = ((App._data && App._data.pintores) || []).filter(n => !mapa[n] || mapa[n] === 'pintor');
+    const reg = (App._dbData?.personas || []).filter(p => p.tipo === 'pintor' && p.activo !== false).map(p => p.nombre);
+    return [...new Set([...reg, ...deLaTabla])].filter(n => n && !quitados.has(normStr(n))).sort((a, b) => a.localeCompare(b, 'es'));
+  },
+  elegirPintor(texto, op, fieldIds, previo) {
+    const lista = this.pintores();
+    const opts = (fieldIds && fieldIds.pintorOpts) || {};
+    const ya = previo || (op && op.pintor) || '';
+    return new Promise(resolve => {
+      if (!document.getElementById('pnt-css')) {
+        const st = document.createElement('style'); st.id = 'pnt-css';
+        st.textContent = '.pnt-ov{position:fixed;inset:0;z-index:100000;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:16px}'
+          + '.pnt-caja{background:#fff;color:#111;border-radius:12px;max-width:430px;width:100%;padding:18px 20px;box-shadow:0 10px 40px rgba(0,0,0,.4)}'
+          + '.pnt-caja h3{margin:0 0 8px;font-size:17px}.pnt-txt{margin:0 0 12px;font-size:13px;color:#475569;line-height:1.4}'
+          + '.pnt-lbl{display:block;font-size:13px;font-weight:600;margin-bottom:6px}.pnt-sel{display:block;width:100%;margin-top:4px;padding:8px;font-size:15px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#111}'
+          + '.pnt-aviso{margin-top:8px;font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fcd34d;border-radius:6px;padding:6px 8px}.pnt-aviso[hidden]{display:none}'
+          + '.pnt-bot{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}.pnt-bot button{padding:8px 14px;border-radius:8px;font-size:14px;cursor:pointer;border:1px solid #cbd5e1;background:#fff;color:#111}'
+          + '.pnt-bot .pnt-si{background:#d97706;border-color:#d97706;color:#fff;font-weight:600}';
+        document.head.appendChild(st);
+      }
+      const ov = document.createElement('div'); ov.className = 'pnt-ov';
+      ov.innerHTML = '<div class="pnt-caja" role="dialog" aria-label="Elegir pintor"><h3>Pasar a Pintura</h3>'
+        + '<p class="pnt-txt">' + esc(texto).replace(/\n/g, '<br>') + '</p>'
+        + '<label class="pnt-lbl">¿Quién pinta?<select class="pnt-sel"><option value="">— Sin pintor por ahora —</option>'
+        + lista.map(n => '<option value="' + esc(n) + '"' + (normStr(n) === normStr(ya) ? ' selected' : '') + '>' + esc(n) + '</option>').join('') + '</select></label>'
+        + (lista.length ? '' : '<div class="pnt-aviso">No hay personas con rol “pintor”. Agrégalas en Configuración.</div>')
+        + '<div class="pnt-aviso" hidden></div>'
+        + '<div class="pnt-bot"><button type="button" class="pnt-no">Cancelar</button><button type="button" class="pnt-si">Pasar a Pintura</button></div></div>';
+      document.body.appendChild(ov);
+      const sel = ov.querySelector('.pnt-sel'), av = ov.querySelector('.pnt-aviso[hidden]');
+      const revisar = () => {
+        const n = sel.value;
+        if (n && !opts[normStr(n)]) { av.textContent = '⚠ ' + n + ' no es una opción de la columna PINTOR de la tabla: el plano pasa a Pintura, pero la casilla no se va a llenar. Pide a un administrador que lo agregue como opción de esa columna.'; av.hidden = false; }
+        else av.hidden = true;
+      };
+      const fin = v => { document.removeEventListener('keydown', tecla, true); ov.remove(); resolve(v); };
+      const tecla = e => { if (e.key === 'Escape') { e.stopPropagation(); fin(null); } };
+      document.addEventListener('keydown', tecla, true);
+      sel.addEventListener('change', revisar); revisar();
+      ov.addEventListener('click', e => { if (e.target === ov) fin(null); });
+      ov.querySelector('.pnt-no').onclick = () => fin(null);
+      ov.querySelector('.pnt-si').onclick = () => fin({ pintor: sel.value });
+      sel.focus();
+    });
   },
   pintarTodo() {
     PlantaAPI.clearCache();
@@ -711,9 +769,16 @@ const ops = [...(activeOps || []), ...(opsEmpaque || [])];
       btn.addEventListener('click', async () => {
         const ids  = [btn.dataset.op, btn.dataset.op2].filter(Boolean);
         const orig = btn.textContent;
+        let quien = btn.dataset.person || '';
+        if (btn.dataset.stage === 'pintura') {
+          const op1 = Etapas.op(ids[0]);
+          const r = await Etapas.elegirPintor('Pasar ' + ((op1 && (op1.noOp || op1.name)) || 'el plano') + ' a Pintura.', op1, fieldIds, quien);
+          if (!r) return;
+          quien = r.pintor;
+        }
         btn.textContent = '...'; btn.disabled = true;
         try {
-          await Etapas.avanzar(ids, btn.dataset.stage, btn.dataset.person || '', fieldIds);
+          await Etapas.avanzar(ids, btn.dataset.stage, quien, fieldIds);
           PlantaAPI.clearCache();
           App.renderPanel();
           Proyectos.render({ ...App._data, dbData: App._dbData });
