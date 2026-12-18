@@ -86,7 +86,7 @@
     PlantaAPI._CACHE_KEY = f === 'portal' ? LLAVE_PORTAL : CU_LLAVE;
     PlantaAPI._CACHE_TTL = f === 'portal' ? 60 * 1000 : CU_TTL;
     try { localStorage.setItem(RECUERDO, f); } catch (e) { /* nada */ }
-    marca(f === 'portal' ? '🟢 Bitácora' : '');
+    marca('');   // ya no hace falta avisar de dónde salen los datos
   }
 
   PlantaAPI.fetchOPs = async function (opts) {
@@ -402,7 +402,7 @@
     Novedades._pf = true;
 
     // En Planta, todos los pasos de instalación cuentan como "en instalación"
-    const INST = new Set(['sin comenzar', 'en proceso', 'retoques', 'enviado a instalacion', 'instalaciones']);
+    const INST = new Set(['sin comenzar', 'en proceso', 'retoques', 'en reparacion', 'enviado a instalacion', 'instalaciones']);
     const llave = v => { const n = normStr(v || ''); return INST.has(n) ? 'en instalacion' : n; };
 
     async function eventos(sb, filtro) {
