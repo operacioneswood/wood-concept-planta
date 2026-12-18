@@ -347,6 +347,26 @@
   };
   PO.markComplete = function (opId, nombre) { return PlantaAPI.setStatus(opId, nombre || 'BODEGA'); };
 
+  // Deja a alguien como opción de una columna de lista (EBANISTA / PINTOR) si todavía no está. Devuelve el id de la opción.
+  PO.asegurarOpcion = async function (clave, nombre) {
+    nombre = String(nombre || '').trim();
+    if (!nombre) return null;
+    const sb = await meta();
+    const r = await sb.from('campos').select('clave, tipo, opciones').eq('clave', clave).maybeSingle();
+    if (r.error) throw new Error(r.error.message);
+    if (!r.data) throw new Error('No existe la columna ' + clave + '.');
+    const ops = r.data.opciones || [];
+    const ya = ops.find(o => normStr(o.nombre) === normStr(nombre));
+    if (ya) { P.campos.set(clave, r.data); return ya.id; }
+    const nueva = { id: crypto.randomUUID(), nombre, color: null, orden: ops.length };
+    const w = await sb.from('campos').update({ opciones: ops.concat([nueva]) }).eq('clave', clave).select('clave');
+    if (w.error) throw new Error(w.error.message);
+    if (!w.data || !w.data.length) throw new Error('Tu usuario no puede agregar opciones a la columna ' + clave + ': pídeselo a un administrador.');
+    P.campos.set(clave, Object.assign({}, r.data, { opciones: ops.concat([nueva]) }));
+    return nueva.id;
+  };
+  PlantaAPI.asegurarOpcion = async function (clave, nombre) { return (await enPortal()) ? PO.asegurarOpcion(clave, nombre) : null; };
+
   // ── Reprocesos: antes cambiaban el estado de la OP directo en ClickUp; ahora lo hacen en el portal ──
   //    Al terminar un reproceso la OP regresa a su estado anterior; al reabrirlo vuelve a "reproceso".
   //    (reprocesos.js se carga después de este archivo, por eso se parcha al terminar de cargar la página)
