@@ -26,6 +26,18 @@ const Muestras = {
     return Math.max(0, 20 - Math.floor((Date.now() - t) / 86400000));
   },
 
+  // Dos clientes son el mismo si solo cambian las mayúsculas, las tildes o los espacios de sobra
+  _claveCli(c) {
+    return String(c || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+  },
+
+  // Clientes que ya tienen muestras: se sugieren al escribir para no repetirlos con otra ortografía
+  _listaClientes() {
+    const vistos = new Map();
+    (this._rows || []).forEach(r => { const k = this._claveCli(r.cliente); if (k && !vistos.has(k)) vistos.set(k, String(r.cliente).trim().replace(/\s+/g, ' ')); });
+    return '<datalist id="mu-clientes">' + [...vistos.values()].sort((a, b) => a.localeCompare(b, 'es')).map(c => '<option value="' + esc(c) + '"></option>').join('') + '</datalist>';
+  },
+
   openCount() { return this._rows.filter(r => r.estado !== 'terminado').length; },
 
   _updateLabels() {
@@ -117,8 +129,8 @@ const Muestras = {
 
     // Agrupa por cliente: primero el que tiene la muestra más reciente.
     const grupos = new Map();
-    f.forEach(r => { const k = (r.cliente || 'Sin cliente').trim().toUpperCase(); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(r); });
-    const orden = [...grupos.entries()].sort((a, b) => String(b[1][0].fecha || '').localeCompare(String(a[1][0].fecha || '')));
+    f.forEach(r => { const k = this._claveCli(r.cliente || 'Sin cliente'); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(r); });
+    const orden = [...grupos.entries()].map(([, it]) => [String(it[0].cliente || 'Sin cliente').trim().replace(/\s+/g, ' ').toUpperCase(), it]).sort((a, b) => String(b[1][0].fecha || '').localeCompare(String(a[1][0].fecha || '')));
 
     const aviso = this._ok === false
       ? `<div class="rp-warn">⚠ No se pudo cargar la tabla de muestras (${esc(this._err || '')}). Si es la primera vez, falta crear la tabla <b>muestras</b> en Supabase.</div>`
@@ -271,7 +283,7 @@ const Muestras = {
       <h3>Nueva solicitud de muestras</h3>
       <div class="mu-grid">
         <label>Tu nombre<input id="mu-nombre" type="text" placeholder="Cargando tu nombre…" autocomplete="off" disabled></label>
-        <label>Cliente / proyecto<input id="mu-cliente" type="text" autocomplete="off"></label>
+        <label>Cliente / proyecto<input id="mu-cliente" type="text" autocomplete="off" list="mu-clientes"></label>${this._listaClientes()}
         <label>Se necesita para (opcional)<input id="mu-para" type="date"></label>
       </div>
       <label>Nota general (opcional)<input id="mu-nota" type="text" autocomplete="off"></label>
