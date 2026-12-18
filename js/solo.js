@@ -15,7 +15,9 @@
     var u = typeof input === 'string' ? input : (input && input.url) || String(input);
     if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS' || /\/auth\/v1\//.test(u)
         || /\/rest\/v1\/rpc\/(vista_proyectos|columnas_privadas)(\?|$)/.test(u)
-        || (MUESTRAS && /\/rest\/v1\/muestras(\?|$)/.test(u))) return leer(input, init);   // en Muestras solo se puede escribir en la tabla de muestras
+        || (MUESTRAS && /\/rest\/v1\/muestras(\?|$)/.test(u))
+        || (MUESTRAS && /\/storage\/v1\/object\/muestras\//.test(u))
+        || (MUESTRAS && /^https:\/\/script\.google(usercontent)?\.com\//.test(u))) return leer(input, init);   // en Muestras solo se puede escribir en la tabla de muestras
     return Promise.resolve(new Response(JSON.stringify({ message: 'Solo lectura' }), { status: 403, headers: { 'Content-Type': 'application/json' } }));
   };
 
