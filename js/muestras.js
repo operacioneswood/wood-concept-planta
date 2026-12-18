@@ -17,7 +17,7 @@ const Muestras = {
   _f:        { q: '', tipo: '', ver: 'abiertos' },
   // Enlace de la "aplicación web" del script de Google que manda el correo (Muestras_Solicitud.gs).
   // Mientras esté vacío, el botón "Nueva solicitud" no aparece y se sigue usando el formulario de Google.
-  CORREO_URL: '',
+  CORREO_URL: 'https://script.google.com/macros/s/AKfycbxG_BCd_gXLA3uv_Aw4NMQyWdyGdi94-LAdd-rUpZOZmVrcjR-G1EByU3vfawDJWFs/exec',
 
   // ── Datos ────────────────────────────────────────────────────
   openCount() { return this._rows.filter(r => r.estado !== 'terminado').length; },
