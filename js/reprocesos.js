@@ -22,6 +22,12 @@ const Reprocesos = {
   _MESES:    ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'],
 
   // ── Datos ────────────────────────────────────────────────────
+  // Los terminados quedan 20 días en la papelera y luego se borran solos (lo hace la base cada noche)
+  _diasPapelera(r) {
+    const t = new Date(r.terminado_en || r.created_at || Date.now()).getTime();
+    return Math.max(0, 20 - Math.floor((Date.now() - t) / 86400000));
+  },
+
   openCount() { return this._rows.filter(r => r.estado !== 'terminado').length; },
 
   _updateLabels() {
@@ -167,7 +173,7 @@ const Reprocesos = {
         ${imgs.length ? `<div class="rp-fotos">${imgs.map((u, i) => this._foto(u, i, imgs.length)).join('')}</div>` : ''}
         <div class="rp-acts">
           ${term
-            ? `<span class="rp-dim">Terminado ${r.terminado_en ? esc(this._fmt(r.terminado_en)) : ''}</span>
+            ? `<span class="rp-dim">Terminado ${r.terminado_en ? esc(this._fmt(r.terminado_en)) : ''} · se borra en ${this._diasPapelera(r)} día${this._diasPapelera(r) === 1 ? '' : 's'}</span>
                <button class="btn-secondary btn-sm" data-rp="reabrir" data-id="${esc(r.id)}">↩ Reabrir</button>
                <button class="btn-secondary btn-sm" data-rp="borrar" data-id="${esc(r.id)}" title="Borrar definitivamente">🗑</button>`
             : `<label class="rp-sel">Se atiende:
@@ -216,7 +222,7 @@ const Reprocesos = {
         </div>
         <div class="rp-tabs">
           <button class="rp-tab ${this._f.ver === 'abiertos' ? 'on' : ''}" data-rp="ver" data-v="abiertos">Abiertos (${abiertos})</button>
-          <button class="rp-tab ${this._f.ver === 'terminados' ? 'on' : ''}" data-rp="ver" data-v="terminados">Ver terminados (${terminados})</button>
+          <button class="rp-tab ${this._f.ver === 'terminados' ? 'on' : ''}" data-rp="ver" data-v="terminados" title="Los terminados se borran solos a los 20 días">🗑 Papelera (${terminados})</button>
           ${this._f.ver === 'terminados' && f.length ? `<button class="btn-secondary btn-sm" data-rp="borrar-todos" style="margin-left:auto;color:#b91c1c">🗑 ${f.length < terminados ? `Eliminar los ${f.length} mostrados` : `Eliminar todos (${f.length})`}</button>` : ''}
         </div>
         ${aviso}
