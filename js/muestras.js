@@ -15,6 +15,9 @@ const Muestras = {
   _loading:  null,
   _root:     null,
   _f:        { q: '', tipo: '', ver: 'abiertos' },
+  // Enlace de la "aplicación web" del script de Google que manda el correo (Muestras_Solicitud.gs).
+  // Mientras esté vacío, el botón "Nueva solicitud" no aparece y se sigue usando el formulario de Google.
+  CORREO_URL: '',
 
   // ── Datos ────────────────────────────────────────────────────
   openCount() { return this._rows.filter(r => r.estado !== 'terminado').length; },
@@ -86,6 +89,7 @@ const Muestras = {
         ${detalle ? `<div class="mu-det">${detalle}</div>` : ''}
         ${r.comentarios ? `<div class="rp-motivo">${esc(r.comentarios)}</div>` : ''}
         ${r.solicitante ? `<div class="rp-meta"><span>Solicitó: ${esc(r.solicitante)}</span></div>` : ''}
+        ${(r.solicitud_id && r.correo_enviado === false && !term && this.CORREO_URL) ? `<div class="mu-sinc">✉ El correo de esta solicitud no ha salido <button class="btn-secondary btn-sm" data-mu="reenviar" data-sol="${esc(r.solicitud_id)}">Reenviar</button></div>` : ''}
         ${imgs.length ? `<div class="rp-fotos">${imgs.map((u, i) => Reprocesos._foto(u, i, imgs.length)).join('')}</div>` : ''}
         <div class="rp-acts">
           ${term
@@ -123,6 +127,7 @@ const Muestras = {
             <option value="laca" ${this._f.tipo === 'laca' ? 'selected' : ''}>Laca</option>
             <option value="chapilla" ${this._f.tipo === 'chapilla' ? 'selected' : ''}>Chapilla</option>
           </select>
+          ${this.CORREO_URL ? '<button class="btn-primary btn-sm" data-mu="nueva" style="margin-left:auto">+ Nueva solicitud</button>' : ''}
         </div>
         <div class="rp-tabs">
           <button class="rp-tab ${this._f.ver === 'abiertos' ? 'on' : ''}" data-mu="ver" data-v="abiertos">Abiertas (${abiertas})</button>
@@ -159,6 +164,8 @@ const Muestras = {
     else if (a === 'reabrir') this._update(id, { estado: 'abierto', terminado_en: null });
     else if (a === 'borrar') this._borrar(id);
     else if (a === 'borrar-todas') this._borrarTerminadas(b);
+    else if (a === 'nueva') this._abrirForm();
+    else if (a === 'reenviar') this._reenviar(b);
   },
 
   async _borrarTerminadas(boton) {
@@ -203,11 +210,198 @@ const Muestras = {
     } catch (e) { alert('No se pudo borrar: ' + (e.message || e)); }
   },
 
+  // ── Nueva solicitud: varias muestras de un mismo cliente, un solo correo ──────────
+  _nombreActual() {
+    try { const y = (typeof VistaProyectos !== 'undefined' && VistaProyectos.yo && VistaProyectos.yo.nombre) || ''; if (y) return y; } catch (e) { /* nada */ }
+    try { return localStorage.getItem('mu-nombre') || ''; } catch (e) { return ''; }
+  },
+
+  _fechaLarga(iso) {
+    const p = String(iso).split('-').map(Number);
+    const dias = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+    const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+    return dias[new Date(p[0], p[1] - 1, p[2]).getDay()] + ' ' + p[2] + ' de ' + meses[p[1] - 1];
+  },
+
+  _filaFormHTML(tipo) {
+    return `<div class="mu-fila">
+      <div class="mu-fila-top"><b class="mu-num">Muestra</b><button type="button" class="mu-x" data-f="quitar" title="Quitar esta muestra">✕ Quitar</button></div>
+      <div class="mu-grid">
+        <label>Laca o chapilla<select data-k="tipo"><option value="Laca" ${tipo === 'Laca' ? 'selected' : ''}>Laca</option><option value="Chapilla" ${tipo === 'Chapilla' ? 'selected' : ''}>Chapilla</option></select></label>
+        <label>Referencia<input data-k="referencia" type="text" autocomplete="off"></label>
+        <label>Acabado<input data-k="acabado" type="text" autocomplete="off"></label>
+        <label>Formato<input data-k="formato" type="text" placeholder="Ej. 40 x 30 cm" autocomplete="off"></label>
+      </div>
+      <label>Comentarios (opcional)<input data-k="comentarios" type="text" autocomplete="off"></label>
+      <label>Foto o archivo (opcional)<input data-k="archivos" type="file" multiple accept="image/*,.pdf"></label>
+    </div>`;
+  },
+
+  _numerar(ov) {
+    const filas = ov.querySelectorAll('.mu-fila');
+    filas.forEach((f, i) => { f.querySelector('.mu-num').textContent = 'Muestra ' + (i + 1); f.querySelector('.mu-x').style.visibility = filas.length > 1 ? 'visible' : 'hidden'; });
+  },
+
+  _abrirForm() {
+    if (document.getElementById('mu-modal')) return;
+    this._ensureCss();
+    const ov = document.createElement('div');
+    ov.id = 'mu-modal'; ov.className = 'mu-ov';
+    ov.innerHTML = `<div class="mu-box" role="dialog" aria-label="Nueva solicitud de muestras">
+      <h3>Nueva solicitud de muestras</h3>
+      <div class="mu-grid">
+        <label>Tu nombre<input id="mu-nombre" type="text" value="${esc(this._nombreActual())}" autocomplete="off"></label>
+        <label>Cliente / proyecto<input id="mu-cliente" type="text" autocomplete="off"></label>
+        <label>Se necesita para (opcional)<input id="mu-para" type="date"></label>
+      </div>
+      <label>Nota general (opcional)<input id="mu-nota" type="text" autocomplete="off"></label>
+      <div id="mu-filas">${this._filaFormHTML('Laca')}</div>
+      <button type="button" class="btn-secondary btn-sm" data-f="agregar">+ Agregar otra muestra</button>
+      <div id="mu-msg" class="mu-msg"></div>
+      <div class="mu-acts"><button type="button" class="btn-secondary" data-f="cancelar">Cancelar</button><button type="button" class="btn-primary" data-f="enviar">Enviar solicitud</button></div>
+    </div>`;
+    document.body.appendChild(ov);
+    this._numerar(ov);
+    ov.addEventListener('click', e => {
+      const b = e.target.closest('button[data-f]');
+      if (!b) return;
+      const a = b.dataset.f;
+      if (a === 'agregar') {
+        const ult = ov.querySelectorAll('.mu-fila'); const tipo = ult[ult.length - 1].querySelector('[data-k="tipo"]').value;
+        ov.querySelector('#mu-filas').insertAdjacentHTML('beforeend', this._filaFormHTML(tipo));
+        this._numerar(ov);
+        const fs = ov.querySelectorAll('.mu-fila'); const nueva = fs[fs.length - 1]; nueva.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        nueva.querySelector('[data-k="referencia"]').focus();
+      } else if (a === 'quitar') {
+        const fila = b.closest('.mu-fila');
+        if (ov.querySelectorAll('.mu-fila').length > 1) { fila.remove(); this._numerar(ov); }
+      } else if (a === 'cancelar') {
+        if (ov._solId || !ov.querySelector('#mu-cliente').value.trim() || confirm('¿Cerrar sin enviar? Se pierde lo que escribiste.')) ov.remove();
+      } else if (a === 'enviar') this._enviar(ov);
+    });
+  },
+
+  async _enviar(ov) {
+    const q = s => ov.querySelector(s);
+    const msg = q('#mu-msg'), btn = q('[data-f="enviar"]');
+    const aviso = (t, mal) => { msg.className = 'mu-msg' + (mal ? ' mu-err' : ''); msg.textContent = t; };
+
+    // Si las muestras ya se guardaron y solo faltó el correo, se reintenta solo el correo
+    if (ov._solId) {
+      btn.disabled = true; aviso('Enviando el correo a fábrica…');
+      const ok = await this._correo(ov._solId);
+      btn.disabled = false;
+      if (ok) { ov.remove(); this.refresh(true); this._toast('Correo enviado a fábrica ✔'); }
+      else aviso('El correo todavía no sale. Las muestras ya están guardadas en la bitácora. Intenta de nuevo en un momento.', true);
+      return;
+    }
+
+    const nombre = q('#mu-nombre').value.trim(), cliente = q('#mu-cliente').value.trim();
+    if (!nombre) return aviso('Escribe tu nombre.', true);
+    if (!cliente) return aviso('Escribe el cliente o proyecto.', true);
+    const filas = [...ov.querySelectorAll('.mu-fila')].map(f => {
+      const g = k => { const el = f.querySelector('[data-k="' + k + '"]'); return el ? el.value.trim() : ''; };
+      return { tipo: g('tipo'), referencia: g('referencia'), acabado: g('acabado'), formato: g('formato'), comentarios: g('comentarios'), archivos: [...(f.querySelector('[data-k="archivos"]').files || [])] };
+    });
+    for (let i = 0; i < filas.length; i++) {
+      const f = filas[i];
+      if (!f.referencia || !f.acabado || !f.formato) return aviso('Muestra ' + (i + 1) + ': falta la referencia, el acabado o el formato.', true);
+    }
+    try { localStorage.setItem('mu-nombre', nombre); } catch (e) { /* nada */ }
+
+    btn.disabled = true;
+    const solId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 's' + Date.now() + Math.random().toString(36).slice(2, 10);
+    const para = q('#mu-para').value ? this._fechaLarga(q('#mu-para').value) : '';
+    const nota = q('#mu-nota').value.trim();
+    const hoy = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    try {
+      aviso(filas.some(f => f.archivos.length) ? 'Subiendo archivos…' : 'Guardando…');
+      const registros = [];
+      for (let i = 0; i < filas.length; i++) {
+        const f = filas[i], urls = [];
+        for (const a of f.archivos) {
+          const limpio = a.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.\-]+/g, '_');
+          const ruta = solId + '/' + (i + 1) + '-' + Date.now() + '-' + limpio;
+          const { error } = await DB._sb.storage.from('muestras').upload(ruta, a, { contentType: a.type || undefined });
+          if (error) throw new Error('No se pudo subir "' + a.name + '": ' + error.message);
+          urls.push(DB._sb.storage.from('muestras').getPublicUrl(ruta).data.publicUrl);
+        }
+        registros.push({
+          form_id: 'portal|' + solId + '|' + String(i + 1).padStart(2, '0'),
+          solicitud_id: solId, fecha: hoy, solicitante: nombre, cliente, tipo: f.tipo,
+          referencia: f.referencia, acabado: f.acabado, formato: f.formato,
+          comentarios: [para && 'Se requiere para: ' + para, nota && 'Nota general: ' + nota, f.comentarios].filter(Boolean).join('\n') || null,
+          imagen_url: urls.length ? urls.join(', ') : null, estado: 'abierto', correo_enviado: false,
+        });
+      }
+      aviso('Guardando las muestras…');
+      const { error } = await DB._sb.from('muestras').insert(registros);
+      if (error) throw new Error(error.message);
+    } catch (e) {
+      btn.disabled = false;
+      return aviso('No se pudo guardar: ' + (e.message || e) + '. No se envió nada; puedes intentar de nuevo.', true);
+    }
+
+    ov._solId = solId;
+    aviso('Muestras guardadas. Enviando el correo a fábrica…');
+    const ok = await this._correo(solId);
+    btn.disabled = false;
+    this.refresh(true);
+    if (ok) { ov.remove(); this._toast('Solicitud enviada ✔ (' + filas.length + ' muestra' + (filas.length !== 1 ? 's' : '') + ') y correo enviado a fábrica'); }
+    else {
+      btn.textContent = 'Reintentar correo';
+      aviso('Las muestras quedaron guardadas en la bitácora, pero el correo todavía no salió. Toca "Reintentar correo".', true);
+      const c = q('[data-f="cancelar"]'); if (c) c.textContent = 'Cerrar';
+    }
+  },
+
+  // Le avisa al script de Google; el script marca correo_enviado en la base cuando manda el correo
+  async _correo(solId) {
+    if (!this.CORREO_URL) return false;
+    try { await fetch(this.CORREO_URL, { method: 'POST', mode: 'no-cors', body: JSON.stringify({ solicitud_id: solId }) }); }
+    catch (e) { return false; }
+    for (let i = 0; i < 10; i++) {
+      try {
+        const { data } = await DB._sb.from('muestras').select('correo_enviado').eq('solicitud_id', solId).limit(1);
+        if (data && data[0] && data[0].correo_enviado) return true;
+      } catch (e) { /* se vuelve a mirar */ }
+      await new Promise(r => setTimeout(r, 1500));
+    }
+    return false;
+  },
+
+  async _reenviar(b) {
+    b.disabled = true; b.textContent = 'Enviando…';
+    const ok = await this._correo(b.dataset.sol);
+    await this.refresh(true);
+    this._toast(ok ? 'Correo enviado a fábrica ✔' : 'El correo todavía no sale. Intenta de nuevo en un momento.');
+  },
+
+  _toast(t) {
+    const d = document.createElement('div');
+    d.className = 'mu-toast'; d.textContent = t;
+    document.body.appendChild(d);
+    setTimeout(() => d.remove(), 5000);
+  },
+
   _ensureCss() {
     if (document.getElementById('mu-css')) return;
     const st = document.createElement('style');
     st.id = 'mu-css';
-    st.textContent = '.mu-cli{font-size:14px;margin-top:6px;color:#6b645c}.mu-cli b{color:#1a1714;font-weight:600}.mu-det{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-top:6px;color:#6b645c}.mu-det b{color:#1a1714;font-weight:600}';
+    st.textContent = '.mu-cli{font-size:14px;margin-top:6px;color:#6b645c}.mu-cli b{color:#1a1714;font-weight:600}.mu-det{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-top:6px;color:#6b645c}.mu-det b{color:#1a1714;font-weight:600}'
+      + '.mu-sinc{margin-top:8px;font-size:13px;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:6px 10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}'
+      + '.mu-ov{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:10000;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:4vh 10px}'
+      + '.mu-box{background:#fff;color:#1a1714;border-radius:12px;width:100%;max-width:760px;padding:18px 18px 16px;box-shadow:0 10px 40px rgba(0,0,0,.3)}'
+      + '.mu-box h3{margin:0 0 12px;font-size:18px}'
+      + '.mu-box label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:#6b645c;margin-bottom:10px;font-weight:600}'
+      + '.mu-box input,.mu-box select{font:inherit;font-size:16px;color:#1a1714;border:1px solid #d8d2cb;border-radius:8px;padding:8px 10px;background:#fff;width:100%;box-sizing:border-box}'
+      + '.mu-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0 12px}'
+      + '.mu-fila{border:1px solid #e5e0d9;background:#faf8f5;border-radius:10px;padding:12px;margin:12px 0}'
+      + '.mu-fila-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}'
+      + '.mu-x{border:0;background:none;color:#b91c1c;cursor:pointer;font-size:13px;padding:4px 6px}'
+      + '.mu-msg{margin:12px 0 0;font-size:13.5px;color:#6b645c;min-height:18px}.mu-err{color:#b91c1c;font-weight:600}'
+      + '.mu-acts{display:flex;justify-content:flex-end;gap:10px;margin-top:14px;flex-wrap:wrap}'
+      + '.mu-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1f1a15;color:#fff;padding:10px 18px;border-radius:99px;font-size:14px;z-index:10001;max-width:90vw;text-align:center}';
     document.head.appendChild(st);
   },
 };
