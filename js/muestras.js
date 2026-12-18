@@ -211,9 +211,22 @@ const Muestras = {
   },
 
   // ── Nueva solicitud: varias muestras de un mismo cliente, un solo correo ──────────
-  _nombreActual() {
-    try { const y = (typeof VistaProyectos !== 'undefined' && VistaProyectos.yo && VistaProyectos.yo.nombre) || ''; if (y) return y; } catch (e) { /* nada */ }
-    try { return localStorage.getItem('mu-nombre') || ''; } catch (e) { return ''; }
+  // Nombre de quien entró a la bitácora (el de su usuario del portal)
+  async _nombreActual() {
+    try {
+      const V = typeof VistaProyectos !== 'undefined' ? VistaProyectos : null;
+      if (!V) return '';
+      if (V.yo && V.yo.nombre) return V.yo.nombre;
+      if (V.sb) {
+        const { data } = await V.sb.auth.getSession();
+        const uid = data && data.session && data.session.user && data.session.user.id;
+        if (uid) {
+          const r = await V.sb.from('usuarios').select('nombre').eq('auth_id', uid).maybeSingle();
+          if (r.data && r.data.nombre) return r.data.nombre;
+        }
+      }
+    } catch (e) { /* se queda para escribir a mano */ }
+    return '';
   },
 
   _fechaLarga(iso) {
@@ -251,7 +264,7 @@ const Muestras = {
     ov.innerHTML = `<div class="mu-box" role="dialog" aria-label="Nueva solicitud de muestras">
       <h3>Nueva solicitud de muestras</h3>
       <div class="mu-grid">
-        <label>Tu nombre<input id="mu-nombre" type="text" value="${esc(this._nombreActual())}" autocomplete="off"></label>
+        <label>Tu nombre<input id="mu-nombre" type="text" placeholder="Cargando tu nombre…" autocomplete="off" disabled></label>
         <label>Cliente / proyecto<input id="mu-cliente" type="text" autocomplete="off"></label>
         <label>Se necesita para (opcional)<input id="mu-para" type="date"></label>
       </div>
@@ -263,6 +276,13 @@ const Muestras = {
     </div>`;
     document.body.appendChild(ov);
     this._numerar(ov);
+    // El nombre sale solo de la cuenta con la que se entró; si no se puede saber, se escribe a mano
+    this._nombreActual().then(n => {
+      const i = ov.querySelector('#mu-nombre'); if (!i) return;
+      i.disabled = false;
+      if (n) { i.value = n; i.readOnly = true; i.style.background = '#f3efe9'; i.title = 'Es el nombre de tu cuenta'; }
+      else i.placeholder = 'Escribe tu nombre';
+    });
     ov.addEventListener('click', e => {
       const b = e.target.closest('button[data-f]');
       if (!b) return;
@@ -316,7 +336,6 @@ const Muestras = {
       const f = filas[i];
       if (!f.referencia || !f.acabado) return aviso('Muestra ' + (i + 1) + ': falta la referencia o el acabado.', true);
     }
-    try { localStorage.setItem('mu-nombre', nombre); } catch (e) { /* nada */ }
 
     btn.disabled = true;
     const solId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 's' + Date.now() + Math.random().toString(36).slice(2, 10);
