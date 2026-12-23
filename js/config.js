@@ -119,7 +119,7 @@ const isExcluded = name => EXCLUDED_PERSONAS.has(normStr(name));
 // ── Default ClickUp connection ────────────────────────────────
 // Key stored in localStorage takes priority over this default.
 // Note: this file is in GitHub — keep repo private if this key is sensitive.
-const DEFAULT_API_KEY = 'pk_88470791_HQLTVBC5M58X1SD3H6BHDSYQFLIX931H';
+const DEFAULT_API_KEY = '';
 const DEFAULT_LIST_ID = '90090072307';
 
 // ── Shared utilities ──────────────────────────────────────────
